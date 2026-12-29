@@ -1,126 +1,548 @@
 # token-shield
 
-I got tired of watching Claude Code, Gemini, Copilot, and Kiro re-read the same files, dump 500-line Maven/test logs into chat, and forget everything I just spent tokens teaching them the moment I opened a new session.
+Every AI coding assistant has the same annoying habit: you open a fresh session and it immediately burns thousands of tokens re-reading files it already saw yesterday, dumping 500-line Maven or `cargo test` logs into the prompt, and forgetting every note you spent an hour teaching it.
 
-So I wrote a small local MCP server and CLI to sit in between. No pip packages, no Maven dependencies, no npm installs, no Go modules, no Rust crates, no Ruby gems. You can run it on **Python, Java 21, Go, Rust, Node.js, or Ruby**, and all six read and write the exact same local files.
+I built `token-shield` as a tiny local tool that sits between your AI editor and your repo. It works across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro**. There are no pip packages to install, no Maven downloads, no npm modules, no Rust crates, no Go dependencies, and no Ruby gems. You can run it in **Python, Java 21, Go, Rust, Node.js, or Ruby** — and all six share the exact same files on disk.
 
 <p align="center">
   <img src="assets/token-shield-architecture.svg" alt="token-shield Architecture Diagram" width="100%" />
 </p>
 
-## What already exists (and why I still built this)
+---
 
-Plenty of tools tackle one slice of token waste:
+## Table of contents
 
-- **RTK** filters noisy terminal output in Rust.
-- **context-mode** sandboxes big tool outputs into SQLite.
-- **token-savior / ripwire** navigate code with AST/Tree-sitter instead of full-file reads.
-- **mcp-compressor** shrinks verbose MCP tool schemas.
-- **khalilmaaouni/token-shield** *(same name, unrelated repo)* audits Claude Code transcripts to show where spend went.
+1. [What already exists (and why I built this anyway)](#1-what-already-exists-and-why-i-built-this-anyway)
+2. [How it works under the hood](#2-how-it-works-under-the-hood)
+3. [Files it reads and writes on disk](#3-files-it-reads-and-writes-on-disk)
+4. [Measured numbers from my machine](#4-measured-numbers-from-my-machine)
+5. [Low-level guide for each runtime](#5-low-level-guide-for-each-runtime)
+   - [Python 3.10+](#python-310)
+   - [Java 21+](#java-21)
+   - [Go 1.22+](#go-122)
+   - [Rust 1.78+](#rust-178)
+   - [Node.js 18+](#nodejs-18)
+   - [Ruby 2.6+](#ruby-26)
+6. [How `repo_map` parses 24+ file types (and its limits)](#6-how-repo_map-parses-24-file-types-and-its-limits)
+7. [Setting up Claude Code, Gemini, Copilot, and Kiro](#7-setting-up-claude-code-gemini-copilot-and-kiro)
+8. [Using the skill in a real coding session](#8-using-the-skill-in-a-real-coding-session)
+9. [Using the Comfy-style Token Board UI](#9-using-the-comfy-style-token-board-ui)
+10. [How `local_worker` talks to each model API](#10-how-local_worker-talks-to-each-model-api)
+11. [Full tool & CLI reference](#11-full-tool--cli-reference)
+12. [Environment variables](#12-environment-variables)
+13. [Common gotchas & privacy](#13-common-gotchas--privacy)
 
-I wanted one small thing that combined the parts I actually use every day — and did it without forcing a Python runtime onto a Java shop, or forcing a JVM onto someone who just wants a tiny binary.
+---
 
-What makes this repo different:
-1. **Four zero-dependency runtimes, one shared state format.** Save a note from the Rust binary in Copilot; read it as `[FRESH]` from the Java 21 JAR in Kiro; get `[STALE: OrderController.java]` from Python in Antigravity after editing that file. Same 10 tools, same JSON files.
-2. **File-hash invalidation on saved knowledge.** Instead of trusting stale notes or re-reading an entire repo every morning, each saved entry stores 12-char SHA-256 hashes of its source files. When a file changes, only that note gets flagged.
-3. **Both repo and global memory.** Project architecture stays in `.token-shield/kb.json`. Personal/team rules (like logging format or commit style) live in `~/.token-shield/global_kb.json` and follow you across every repo and editor.
-4. **Works with web chats too.** `kb_export` prints a short Markdown card you can paste into any chat window that does not support MCP.
+## 1. What already exists (and why I built this anyway)
 
-## Numbers from my own machine
+If you search GitHub, you'll find solid tools that each solve one piece of token waste:
+
+- **RTK** filters noisy shell output in Rust.
+- **context-mode** stores big tool output in SQLite so the model queries slices.
+- **token-savior / ripwire** index code with AST/Tree-sitter instead of reading whole files.
+- **mcp-compressor** shrinks bloated MCP tool schemas.
+- **khalilmaaouni/token-shield** *(same name, different tool)* reads Claude Code logs to report API-equivalent spend.
+
+I didn't want five separate tools or a Python dependency in a Java-only project. I wanted one small local contract where:
+
+- a note saved from the **Rust** binary in Copilot shows up as `[FRESH]` in **Java** inside Kiro,
+- editing `OrderController.java` flags just that one note as `[STALE: OrderController.java]` in **Python** inside Antigravity,
+- any web chat without MCP can still reuse those notes via `kb_export`,
+- and noisy grunt work (log summaries, commit drafts, JSON extraction) can go to local Ollama before touching a paid API.
+
+---
+
+## 2. How it works under the hood
+
+AI models don't know or care what language an MCP server is written in. Your editor spawns a child process (`python3`, `java`, `go` binary, `rust` binary, `node`, or `ruby`) and sends newline-delimited **JSON-RPC 2.0** messages over `stdin` / `stdout`.
+
+Here is the actual wire sequence when an editor connects:
+
+```json
+// 1. Editor -> Server (stdin)
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}
+// Server -> Editor (stdout)
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"token-shield","version":"1.3.0","runtime":"rust"}}}
+
+// 2. Editor -> Server (notification — no response expected)
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+
+// 3. Editor -> Server
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+
+// 4. Editor -> Server
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_slice","arguments":{"path":"src/app.py","start_line":1,"end_line":40}}}
+```
+
+Because nothing is sent over a network port between your editor and the server (only pipes), cold start stays in the single- to double-digit milliseconds, and the process stays alive for the rest of your chat.
+
+### What each core mechanism actually does
+
+- **Ignore gate** (`.claudeignore`, `.geminiignore`, `.copilotignore`, `.kiroignore`): Stops editors from reading `.env*`, `node_modules/`, `target/`, `build/`, `renders/`, `.mp4`, `.glb`, `.blend`, `.wav`, and `.token-shield/`.
+- **Slice cache (`read_slice`)**: Reads only lines `start_line..end_line` (1-indexed, inclusive), prefixes each line with its line number (`42: return ok`), computes the first **12 hex chars of SHA-256** of that formatted slice, and checks `~/.token-shield/slice_cache.json` under key `<abs_path>:<start>-<end>`. If the hash matches (and `force` is false), it returns one short line:
+  `UNCHANGED (cached sha256=a1b2c3d4e5f6) app.py:1-40 — reuse earlier context or pass force=true.`
+- **Knowledge staleness (`kb_save` / `kb_brief` / `kb_recall`)**: When you save a note with `source_files`, the tool records each file's current 12-char SHA-256 hash in `file_hashes`. Next time any runtime runs `kb_brief` or `kb_recall`, it re-hashes only those referenced files. Unchanged → `[FRESH]`. Changed or deleted → `[STALE: path/to/file]`. You only re-read what actually moved.
+- **Log compactor (`run_compact`)**:
+  1. Runs the command (without a shell when passed as multiple CLI arguments so quotes aren't stripped; uses `/bin/sh -c` or `cmd.exe /c` when passed a single string from MCP).
+  2. Writes the complete raw stdout + stderr to `~/.token-shield/logs/cmd_<timestamp>.log` so nothing is ever lost.
+  3. Strips ANSI color escape codes (`\x1b[...m`), drops progress lines (`frame=`, `Downloading`, `Progress`, `Extracting`, `12%`) and noisy JVM/Spring reflection frames (`at java.base/`, `at jdk.internal.`, `at org.springframework.aop.`, `at org.apache.catalina.`).
+  4. Collapses identical consecutive lines into `... (repeated N more time(s))`.
+  5. Collects up to `max_errors` unique lines matching error/warning patterns (`error`, `exception`, `failed`, `fatal`, `panic`, `caused by:`, `traceback`, `warning`, `[ERROR]`, `not found`, etc.).
+  6. Returns only `[exit=<code> | raw_log=<path>]`, the unique error lines, and the last `tail_lines` lines (hard-capped at 3,200 chars).
+- **Session bucketing (`telemetry.py`)**: Every tool call appends one JSON line to `telemetry.jsonl`. When `TOKEN_SHIELD_SESSION` is set, calls group under that exact ID. Otherwise Python/Node/Ruby default to `<host>-<YYYYMMDD>`. For older events (or Java/Go/Rust events without `session_id`), the UI groups consecutive events from the same host within a **30-minute inactivity gap** into one session.
+- **Token budget math**:
+  - `Tokens Burnt` = sum of `sent_est_tokens` (what actually entered the model context).
+  - `Tokens Saved` = sum of `max(0, raw_est_tokens - sent_est_tokens)`.
+  - `Tokens Available` = `max(0, budget - Tokens Burnt)`.
+  - All estimates use a simple **`ceil(chars / 4)`** heuristic (`(len + 3) // 4`) so counts stay comparable across Claude, Gemini, GPT, and local tokenizers. Always trust your provider's API `usage` block for billing.
+
+---
+
+## 3. Files it reads and writes on disk
+
+Everything lives locally in two folders: `<your-repo>/.token-shield/` (project-scoped) and `~/.token-shield/` (overridable with `TOKEN_SHIELD_HOME`).
+
+### `<repo>/.token-shield/kb.json` (and `~/.token-shield/global_kb.json`)
+```json
+{
+  "schema_version": 2,
+  "scope": "repo",
+  "project": "orders-service",
+  "updated_at": "2026-12-29T07:35:00Z",
+  "total_origin_tokens_invested": 12000,
+  "total_carry_forward_tokens_saved": 34550,
+  "entries": [
+    {
+      "id": "kb_001",
+      "key": "orders-api",
+      "scope": "repo",
+      "topic": "orders",
+      "kind": "arch",
+      "summary": "GET /orders/{id} in OrderController delegates to OrderService.findById().",
+      "source_files": ["src/main/java/OrderController.java"],
+      "file_hashes": {
+        "src/main/java/OrderController.java": "9f8e7d6c5b4a"
+      },
+      "created_by_host": "kiro",
+      "updated_at": "2026-12-29T07:35:00Z",
+      "hits": 3,
+      "tokens_burnt_origin": 12000,
+      "tokens_saved_total": 22500
+    }
+  ]
+}
+```
+Notice there are no secrets in `kb.json`. You can leave it local or commit it so teammates share the same project notes across editors. `global_kb.json` uses the exact same schema (IDs prefixed `gkb_`).
+
+### `~/.token-shield/slice_cache.json`
+```json
+{
+  "/abs/path/to/OrderController.java:1-60": "a1b2c3d4e5f6"
+}
+```
+
+### `~/.token-shield/telemetry.jsonl` (append-only, one event per line)
+```json
+{"ts":"2026-12-29T07:35:45Z","session_id":"claude-orders-s1","host":"claude","tool":"repo_map","route":"local","raw_chars":48060,"sent_chars":1320,"raw_est_tokens":12015,"sent_est_tokens":330,"saved_est_tokens":11685,"note":"orders-service"}
+```
+
+### `~/.token-shield/ui_budget.json`
+```json
+{
+  "default": 200000,
+  "presets": { "default": 200000, "claude": 200000, "gemini": 1000000, "copilot": 128000, "kiro": 200000 }
+}
+```
+
+### `~/.token-shield/logs/cmd_*.log`
+Unfiltered combined stdout/stderr of every `run_compact` call, kept so you can inspect the full trace when a 20-line summary isn't enough.
+
+---
+
+## 4. Measured numbers from my machine
+
+Tested on an Apple M3 Pro (18 GB RAM, macOS):
 
 <p align="center">
   <img src="assets/token-reduction-comparison.svg" alt="Measured Token Reduction Comparison" width="100%" />
 </p>
 
-A quick reality check on "95% savings": no middleware can shrink a short question or a final code patch by 95%. Where you actually hit 90–97% is on repo exploration, repeated file reads, build/test logs, and delegating grunt work (summarizing logs, writing commit messages, pulling JSON out of text) to a local Ollama model so zero cloud tokens are spent on it.
+| Operation | Raw est. tokens | Returned est. tokens | Cut |
+| --- | ---: | ---: | ---: |
+| `repo_map` (on this repo) | 12,015 | 330 | **97.3%** |
+| `read_slice` repeat (200-line file) | 423 | 24 | **94.3%** |
+| `run_compact` (203-line noisy log) | 706 | 40 | **94.3%** |
 
-Token counts in `telemetry.jsonl` use a rough `~4 chars/token` estimate. Always trust your provider's billing usage if you need exact numbers.
+A plain warning on "95% reduction": no middleware shrinks a one-line question or a final generated patch by 95%. You only see 90–97% savings on discovery, repeat reads, build logs, and grunt-work tasks delegated to a local model.
 
-## Pick your runtime
+---
 
-| Runtime | Where the code lives | Artifact | Warm startup (M3 Pro) | Dependencies |
-| --- | --- | --- | --- | --- |
-| **Python 3.10+** | `src/token_shield/` | `pip install -e .` | ~61 ms | stdlib only |
-| **Java 21+** | `runtimes/java/` | `token-shield.jar` (42 KB) | ~28 ms | `javac` + `jar` (no Maven needed) |
-| **Go 1.22+** | `runtimes/go/` | `bin/token-shield` (9.6 MB) | ~4.8 ms | zero `require` lines |
-| **Rust 1.78+** | `runtimes/rust/` | `bin/token-shield` (868 KB) | ~2.5 ms | zero crates |
-| **Node.js 18+** | `runtimes/node/` | `token-shield.mjs` | single file | zero npm packages |
-| **Ruby 2.6+** | `runtimes/ruby/` | `token_shield.rb` | single file | zero gems |
+## 5. Low-level guide for each runtime
 
-> Small caveat for Rust: Rust's `std` doesn't include TLS. Local Ollama and local OpenAI-compatible servers talk straight over `TcpStream`. If you point Rust's `local_worker` at an `https://` API (Anthropic, Gemini, OpenRouter), it shells out to the OS `curl` binary. Python, Java, and Go handle HTTPS in-process.
+All six runtimes implement the **same 10 core MCP tools** and the **same on-disk schemas**. Three of them (Python, Node.js, Ruby) also expose `session_metrics`, and Python serves the live Comfy-style `token-shield ui` web dashboard (which reads sessions logged by *all six* runtimes).
 
-Full install and build steps for macOS, Linux, and Windows are in **[RUNTIMES.md](RUNTIMES.md)**.
+| Runtime | Warm startup | Full MCP session* | Tools | Artifact | HTTPS worker | External deps |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| **Rust 1.78+** | 2.5 ms | 4.9 ms | 10 core | `bin/token-shield` (868 KB) | `TcpStream` (HTTP) / `curl` (HTTPS) | zero crates |
+| **Go 1.22+** | 4.8 ms | 16.1 ms | 10 core | `bin/token-shield` (9.6 MB) | stdlib `net/http` + TLS | zero modules |
+| **Java 21+** | 28.1 ms | 126.4 ms | 10 core | `token-shield.jar` (42 KB) | stdlib `HttpClient` + TLS | zero jars |
+| **Python 3.10+** | 61.1 ms | 68.7 ms | 11 (+ UI) | editable install | stdlib `urllib` + TLS | zero pip pkgs |
+| **Node.js 18+** | 62.0 ms | 93.2 ms | 11 (+ metrics) | single `.mjs` file | stdlib `node:https` | zero npm pkgs |
+| **Ruby 2.6+** | 66.8 ms | 105.3 ms | 11 (+ metrics) | single `.rb` file | stdlib `net/http` + TLS | zero gems |
 
-## Quick start
+*\*Full MCP session = spawn process → `initialize` → `tools/list` → `repo_map` on 14-file polyglot fixture → 2× `read_slice` (verifying `UNCHANGED` cache hit) → exit.*
+
+Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTIMES.md](RUNTIMES.md)**.
+
+---
+
+### Python 3.10+
+
+- **Files:** `src/token_shield/` — `cli.py`, `mcp_server.py`, `repo_map.py`, `slice_cache.py`, `compactor.py`, `knowledge_store.py`, `local_worker.py`, `telemetry.py`, `dashboard.py`, `adapters.py`.
+- **How it's built internally:** Uses Python's real `ast.parse()` for `.py` files (so nested methods inside classes come out grouped like `class Greeter (hello)`), regex tables for 23+ other extensions, `hashlib.sha256`, `subprocess.run`, `urllib.request`, and `http.server.ThreadingHTTPServer` for the Comfy UI.
+- **Install & test:**
+  ```bash
+  pip install -e .
+  python3 -m unittest discover -s tests -v
+  ```
+- **Direct usage:**
+  ```bash
+  token-shield map . --max-files 60
+  token-shield slice src/token_shield/compactor.py 1 80
+  token-shield run --host claude -- pytest -q
+  token-shield kb save test-cmd "Run python3 -m unittest discover -s tests -v" --kind command --scope repo
+  token-shield kb brief --scope both
+  token-shield kb export --scope both
+  token-shield local "Summarize the error in 2 bullets" --file app.log --backend ollama
+  token-shield ui --port 8765 --budget 200000
+  token-shield stats
+  ```
+- **Python-only helpers:** `init`, `install-global`, `kb bootstrap`, `handoff`, and `ui`.
+- **MCP entry:**
+  ```json
+  { "command": "python3", "args": ["-m", "token_shield.mcp_server"], "env": { "PYTHONPATH": "/ABS/PATH/TO/token-shield/src", "TOKEN_SHIELD_HOST": "claude" } }
+  ```
+
+---
+
+### Java 21+
+
+- **Files:** `runtimes/java/src/tokenshield/`
+  - `Json.java` — tiny zero-dependency RFC 8259 parser/pretty-printer (Java's stdlib doesn't ship JSON).
+  - `Core.java` — `repo_map` (with dedicated Spring annotation regexes like `@RestController`, `@GetMapping`, `@Service`), `read_slice` (`MessageDigest`), `run_compact` (`ProcessBuilder` + JDK/Spring reflection frame filter), `telemetry.jsonl`.
+  - `KnowledgeStore.java` — schema v2 reader/writer for `kb.json` and `global_kb.json`.
+  - `LocalWorker.java` — built-in `java.net.http.HttpClient` with TLS.
+  - `McpServer.java` — stdio JSON-RPC 2.0 loop.
+  - `TokenShield.java` — CLI dispatcher.
+- **Build (no Maven or Gradle needed):**
+  ```bash
+  ./runtimes/java/build.sh
+  # Outputs runtimes/java/build/token-shield.jar (42 KB)
+  ```
+  On Windows PowerShell:
+  ```powershell
+  mkdir runtimes\java\build\classes -Force
+  javac --release 21 -d runtimes\java\build\classes runtimes\java\src\tokenshield\*.java
+  jar --create --file runtimes\java\build\token-shield.jar --main-class tokenshield.TokenShield -C runtimes\java\build\classes .
+  ```
+- **Direct usage:**
+  ```bash
+  JAVA_JAR=runtimes/java/build/token-shield.jar
+  java -jar "$JAVA_JAR" version
+  java -jar "$JAVA_JAR" map /path/to/spring-app
+  java -jar "$JAVA_JAR" slice src/main/java/OrderController.java 1 60
+  java -jar "$JAVA_JAR" run -- mvn test -Dtest=OrderServiceTest
+  java -jar "$JAVA_JAR" kb save orders-api "GET /orders returns JSON list" --scope repo --files src/main/java/OrderController.java
+  java -jar "$JAVA_JAR" kb brief --scope both
+  java -jar "$JAVA_JAR" stats
+  ```
+- **Note on Homebrew OpenJDK on macOS:** `openjdk@21` is keg-only, so add `export PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH"` to `~/.zshrc` (or pass `/opt/homebrew/opt/openjdk@21/bin/java` directly in MCP JSON).
+- **MCP entry:**
+  ```json
+  { "command": "/opt/homebrew/opt/openjdk@21/bin/java", "args": ["-jar", "/ABS/PATH/TO/token-shield/runtimes/java/build/token-shield.jar", "mcp"], "env": { "TOKEN_SHIELD_HOST": "kiro" } }
+  ```
+
+---
+
+### Go 1.22+
+
+- **Files:** `runtimes/go/` (`go.mod` has zero `require` lines)
+  - `cmd/token-shield/main.go` — stdio MCP server + CLI flag parser.
+  - `internal/core/core.go` — `repo_map`, `read_slice` (`crypto/sha256`), `run_compact` (`os/exec`), `telemetry.jsonl`.
+  - `internal/core/kb.go` — schema v2 `kb.json` and `global_kb.json`.
+  - `internal/core/worker.go` — `net/http` + `crypto/tls` worker router.
+- **Build:**
+  ```bash
+  ./runtimes/go/build.sh
+  # Outputs runtimes/go/bin/token-shield (~9.6 MB static binary)
+  ```
+  Cross-compile for another OS if you want:
+  ```bash
+  cd runtimes/go
+  GOOS=linux GOARCH=amd64 go build -o bin/token-shield-linux ./cmd/token-shield
+  ```
+- **Direct usage:**
+  ```bash
+  GO_BIN=runtimes/go/bin/token-shield
+  "$GO_BIN" map /path/to/go-service
+  "$GO_BIN" run -- go test ./...
+  "$GO_BIN" slice internal/server.go 1 80
+  "$GO_BIN" kb save http-port "Server listens on :8080 by default" --kind arch --scope repo
+  "$GO_BIN" kb recall "port"
+  "$GO_BIN" stats
+  ```
+- **Why pick Go:** Copy one self-contained binary onto a clean server or container — nothing else needs to be installed on that machine.
+- **MCP entry:**
+  ```json
+  { "command": "/ABS/PATH/TO/token-shield/runtimes/go/bin/token-shield", "args": ["mcp"], "env": { "TOKEN_SHIELD_HOST": "claude" } }
+  ```
+
+---
+
+### Rust 1.78+
+
+- **Files:** `runtimes/rust/` (`Cargo.toml` has an empty `[dependencies]` section)
+  - `src/json.rs` — zero-crate RFC 8259 parser/serializer.
+  - `src/sha256.rs` — 60-line pure FIPS 180-4 SHA-256.
+  - `src/core.rs` — `repo_map`, `read_slice`, `run_compact`, `telemetry.jsonl`.
+  - `src/kb.rs` — schema v2 `kb.json` and `global_kb.json`.
+  - `src/worker.rs` — pure `std::net::TcpStream` HTTP client for local Ollama / local servers, plus OS `curl` subprocess for `https://` APIs (because Rust's `std` doesn't bundle TLS).
+  - `src/main.rs` — stdio MCP loop + CLI.
+- **Build (offline, ~5 seconds):**
+  ```bash
+  ./runtimes/rust/build.sh
+  # Uses `cargo build --release` (or falls back to `rustc --edition=2021 -O`)
+  # Outputs runtimes/rust/bin/token-shield (~868 KB native binary)
+  ```
+- **Direct usage:**
+  ```bash
+  RS_BIN=runtimes/rust/bin/token-shield
+  "$RS_BIN" map /path/to/rust-crate
+  "$RS_BIN" run -- cargo test
+  "$RS_BIN" slice src/lib.rs 1 100
+  "$RS_BIN" kb save err-style "Use RFC 7807 ProblemDetail for HTTP errors" --scope global --tokens-burnt 4000
+  "$RS_BIN" kb brief --scope both
+  "$RS_BIN" stats
+  ```
+- **Why pick Rust:** Smallest binary (868 KB) and fastest measured startup (~2.5 ms warm, ~4.9 ms full MCP session).
+- **MCP entry:**
+  ```json
+  { "command": "/ABS/PATH/TO/token-shield/runtimes/rust/bin/token-shield", "args": ["mcp"], "env": { "TOKEN_SHIELD_HOST": "copilot" } }
+  ```
+
+---
+
+### Node.js 18+
+
+- **File:** `runtimes/node/token-shield.mjs` — single ES module, zero `npm install`, zero build step. Uses `node:fs`, `node:crypto`, `node:child_process`, `node:http`, `node:https`, and `node:readline`.
+- **Includes:** All 10 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
+- **Direct usage:**
+  ```bash
+  node runtimes/node/token-shield.mjs version
+  node runtimes/node/token-shield.mjs map .
+  node runtimes/node/token-shield.mjs run -- npm test
+  node runtimes/node/token-shield.mjs slice src/index.ts 1 80
+  node runtimes/node/token-shield.mjs kb save auth-note "JWT middleware runs before routes" --files src/auth.ts
+  node runtimes/node/token-shield.mjs metrics --budget 128000
+  node runtimes/node/token-shield.mjs stats
+  ```
+- **MCP entry:**
+  ```json
+  { "command": "node", "args": ["/ABS/PATH/TO/token-shield/runtimes/node/token-shield.mjs", "mcp"], "env": { "TOKEN_SHIELD_HOST": "copilot" } }
+  ```
+
+---
+
+### Ruby 2.6+
+
+- **File:** `runtimes/ruby/token_shield.rb` — single file, zero gems, written specifically to stay compatible with stock macOS Ruby 2.6 (`require "json"`, `"digest"`, `"net/http"`, `"open3"`, `"pathname"`, `"time"`).
+- **Includes:** All 10 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
+- **Direct usage:**
+  ```bash
+  ruby runtimes/ruby/token_shield.rb version
+  ruby runtimes/ruby/token_shield.rb map .
+  ruby runtimes/ruby/token_shield.rb run -- bundle exec rspec
+  ruby runtimes/ruby/token_shield.rb slice app/models/order.rb 1 80
+  ruby runtimes/ruby/token_shield.rb kb brief --scope both
+  ruby runtimes/ruby/token_shield.rb metrics --budget 200000
+  ruby runtimes/ruby/token_shield.rb stats
+  ```
+- **MCP entry:**
+  ```json
+  { "command": "ruby", "args": ["/ABS/PATH/TO/token-shield/runtimes/ruby/token_shield.rb", "mcp"], "env": { "TOKEN_SHIELD_HOST": "claude" } }
+  ```
+
+---
+
+## 6. How `repo_map` parses 24+ file types (and its limits)
+
+To avoid shipping Tree-sitter native bindings, `repo_map` uses Python's real `ast.parse` for `.py` files and targeted single-line regexes for everything else:
+
+| Language family | Extensions | What gets extracted |
+| --- | --- | --- |
+| **Python** | `.py` | Top-level `class` (+ up to 8 method names) and `def` / `async def` via AST |
+| **JS / TS / SFC** | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.vue`, `.svelte` | `class`, `function`, `interface`, `type`, arrow `const foo = (...) =>` |
+| **Java** | `.java` | `@RestController`, `@Service`, `@GetMapping`/`@PostMapping`/etc., `class`/`interface`/`enum`/`record`, methods |
+| **Kotlin / Scala** | `.kt`, `.scala` | `class`, `interface`, `object`, `trait`, `fun` / `def` |
+| **Go** | `.go` | `func`, receiver methods `func (s *S) Name()`, `type Name struct/interface` |
+| **Rust** | `.rs` | `fn`, `async fn`, `struct`, `enum`, `trait`, `impl` (incl. `pub` / `pub(crate)`) |
+| **C#** | `.cs` | `namespace`, `class`, `interface`, `struct`, `enum`, `record` |
+| **Ruby** | `.rb` | `module`, `class`, `def` |
+| **PHP** | `.php` | `class`, `interface`, `trait`, `enum`, `function` |
+| **Swift / Dart** | `.swift`, `.dart` | `class`, `struct`, `enum`, `protocol`/`mixin`, `actor`, `extension`, `func` |
+| **Elixir / Lua / Shell** | `.ex`, `.exs`, `.lua`, `.sh`, `.bash`, `.zsh` | `defmodule`, `def`/`defp`, `function`, `foo() {` |
+| **SQL** | `.sql` | `CREATE [OR REPLACE] TABLE / VIEW / FUNCTION / PROCEDURE / INDEX / TRIGGER` |
+| **Terraform** | `.tf` | `resource "type" "name"`, `data`, `module`, `variable`, `output` |
+| **C / C++** | `.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hpp` | `class`, `struct`, `enum`, top-level function definitions |
+
+Skipped directories: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `target`, `.next`, `.cache`, `renders`, `out`, `coverage`, `vendor`, `Pods`, `.dart_tool`, `.terraform`, `.token-shield`, and dot-directories. Default caps: `max_files=80`, `max_symbols_per_file=20`.
+
+**Honest limitation:** Regex extraction is line-based. Multi-line signatures split awkwardly across lines or heavily nested macros can be missed. If you need 100% grammar fidelity on a tricky file, use `read_slice` on just that line range after `repo_map` points you there.
+
+*(Note: Python, Node.js, and Ruby already cover all 24+ extensions above. Java, Go, and Rust cover `.py`, `.js/.ts`, `.java`, `.kt`, `.go`, `.rs`, and `.c/.cpp/.h`.)*
+
+---
+
+## 7. Setting up Claude Code, Gemini, Copilot, and Kiro
+
+### Automated setup (recommended)
+Always preview first with `--dry-run`. Existing JSON/Markdown files get backed up to `<file>.token-shield.bak` and existing MCP servers are preserved.
 
 ```bash
-git clone https://github.com/bharaniravikanth/token-shield.git
-cd token-shield
-
-# Install the Python CLI (also provides `init` and `install-global`) and run tests
-pip install -e .
-python3 -m unittest discover -s tests -v
-
-# Build whichever extra runtime you prefer (no internet downloads needed)
-./runtimes/java/build.sh
-./runtimes/go/build.sh
-./runtimes/rust/build.sh
-
-# Preview wiring all 4 hosts globally (writes nothing yet)
+# Global (applies to every repo on your machine)
 token-shield install-global --hosts all --runtime rust --dry-run
+token-shield install-global --hosts all --runtime rust    # python | java | go | rust | node | ruby
 
-# Apply it (existing JSON/Markdown files get *.token-shield.bak backups first)
-token-shield install-global --hosts all --runtime rust   # or python | java | go
+# Mix runtimes per editor if you want
+token-shield install-global --hosts kiro --runtime java
+token-shield install-global --hosts claude --runtime go
+token-shield install-global --hosts copilot --runtime node
+
+# Or keep configs strictly inside one repository
+token-shield init /path/to/repo --hosts all --runtime python
 ```
 
-If you'd rather keep configs inside a single repo:
+### Exact config paths & top-level JSON keys
+
+| Host | Global MCP file | Repo MCP file | JSON key | Rules / ignore / skill |
+| --- | --- | --- | --- | --- |
+| **Claude Code** | `~/.claude.json` | `.mcp.json` | `mcpServers` | `~/.claude/CLAUDE.md` (managed block), `.claudeignore` |
+| **Gemini CLI** | `~/.gemini/settings.json` | `.gemini/settings.json` | `mcpServers` | `~/.gemini/GEMINI.md`, `.geminiignore` |
+| **Antigravity** | `~/.gemini/config/mcp_config.json` | `.agents/mcp.gemini.example.json` | `mcpServers` | `~/.gemini/config/skills/token-shield/SKILL.md` |
+| **GitHub Copilot (VS Code)** | `~/Library/Application Support/Code/User/mcp.json` *(macOS)* · `~/.config/Code/User/mcp.json` *(Linux)* · `%APPDATA%\Code\User\mcp.json` *(Win)* | `.vscode/mcp.json` | `servers` *(+ `"type":"stdio"`)* | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` (`applyTo`), `.copilotignore` |
+| **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` *(+ `disabled`, `autoApprove`)* | `~/.kiro/steering/token-shield.md`, `~/.kiro/settings/kiroignore`, `~/.kiro/hooks/token-shield.json` |
+
+---
+
+## 8. Using the skill in a real coding session
+
+The agent-readable workflow file is at **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**. Here is what a normal session looks like in practice:
+
+1. **First turn:** Ask the agent to call `kb_brief(scope="both")`. It pulls back 10–20 short lines covering repo architecture, test commands, traps, and your global rules. If an entry says `[FRESH]`, don't open the file. If it says `[STALE: src/auth.py]`, only inspect `src/auth.py`.
+2. **Exploring a new folder:** Call `repo_map("src")` instead of opening 15 files. Pick the one file and line range that actually matters.
+3. **Reading code:** Call `read_slice("src/auth.py", 40, 120)`. If you ask again before editing it, you get `UNCHANGED` (~24 tokens instead of hundreds).
+4. **Running builds/tests:** Run `run_compact("mvn test -Dtest=OrderServiceTest")` or `run_compact("cargo test")`. Full output is saved under `~/.token-shield/logs/`; only exit code, errors, and the tail come back.
+5. **Small tedious chores:** Call `local_worker(task="Write a short commit message", file_path="diff.txt")` — hits local Ollama first (zero cloud tokens).
+6. **End of a tricky discovery:** Call `kb_save(key="jwt-refresh", summary="refresh() rotates cookies on 401; must run before CSRF check", source_files=["src/auth.py"], tokens_burnt=9000, scope="repo")`. Tomorrow's session in *any* editor skips those 9,000 tokens.
+7. **Browser chat with no MCP:** Run `token-shield kb export --scope both` and paste the Markdown card once.
+8. **Long thread getting expensive:** Run `token-shield handoff`, fill in the ≤40-line `HANDOFF.md`, and start a fresh chat with only that file.
+
+---
+
+## 9. Using the Comfy-style Token Board UI
+
+`src/token_shield/dashboard.py` runs a zero-dependency local web server (`http.server.ThreadingHTTPServer`) with a single self-contained HTML page — no CDN fonts, no JS bundles, works offline.
 
 ```bash
-token-shield init /path/to/your-project --hosts all --runtime java
+# Live board (polls /api/dashboard every 3s)
+token-shield ui --port 8765 --budget 200000
+
+# Standalone offline HTML snapshot (zero server required)
+token-shield ui --export token-board.html
 ```
 
-## Supported hosts
+It displays four connected nodes on a soft charcoal dotted canvas:
+- **01 · Tokens Available** — `budget − burnt` with `% left` and presets (`Claude / Kiro 200K`, `Copilot 128K`, `Gemini 1M`, or any custom number persisted in `~/.token-shield/ui_budget.json`).
+- **02 · Tokens Burnt** — total tokens sent into context for the selected session.
+- **03 · Tokens Saved** — estimated tokens avoided vs raw input size.
+- **04 · Persistent KB** — repo + global note counts and `[FRESH]` / `[STALE]` health.
 
-| Host | Global files | Per-repo files |
+Below the flow row you get **Savings by Tool** bars, **Hosts & Runtimes** pills, and the **Session Activity** table. Click any session chip (or use the dropdown) to zoom into one session. If your log is empty, click **Preview** to look at sample layout data (clearly tagged `PREVIEW DATA`; nothing is written to disk).
+
+Local HTTP endpoints served by `token-shield ui`:
+- `GET /` — the dashboard HTML.
+- `GET /api/dashboard?session=<id|all>&budget=<int>` — live JSON snapshot.
+- `POST /api/budget` with `{"budget": 200000}` — saves the default budget to `~/.token-shield/ui_budget.json`.
+
+Inside chat (Python, Node.js, or Ruby MCP), call `session_metrics(budget=200000, session_id="all")` to get the same Available / Burnt / Saved readout without leaving your editor.
+
+---
+
+## 10. How `local_worker` talks to each model API
+
+When `backend="auto"`, every runtime tries these in order and falls through on connection errors or missing env vars:
+
+1. **`ollama`** → `POST $OLLAMA_HOST/api/generate` (default `http://127.0.0.1:11434`, model `qwen2.5:7b`). Zero cloud tokens.
+2. **`openai_compat`** → `POST $TOKEN_SHIELD_OPENAI_URL/chat/completions` with optional `Authorization: Bearer $TOKEN_SHIELD_OPENAI_API_KEY`. Works with LM Studio, llama.cpp, vLLM, OpenRouter, Groq, DeepSeek, OpenAI, and Azure AI Foundry.
+3. **`anthropic`** → `POST https://api.anthropic.com/v1/messages` (`x-api-key`, `anthropic-version: 2023-06-01`, default `claude-haiku-5-5`).
+4. **`gemini`** → `POST https://generativelanguage.googleapis.com/v1/interactions` (`x-goog-api-key`, default `gemini-helium`).
+
+*Note for GitHub Copilot users:* GitHub retired `models.github.ai` on July 30, 2026. Connect Copilot to `token-shield` via MCP and point `local_worker` at Ollama, Azure AI Foundry (`openai_compat`), Anthropic, or Gemini.
+
+Inputs over 40,000 characters are trimmed before sending to the worker model.
+
+---
+
+## 11. Full tool & CLI reference
+
+| MCP tool | Arguments (defaults) | CLI equivalent |
 | --- | --- | --- |
-| **Claude Code** | `~/.claude.json`, `~/.claude/CLAUDE.md` | `.mcp.json`, `CLAUDE.md`, `.claudeignore`, `.claude/settings.hooks.example.json` |
-| **Gemini CLI / Antigravity** | `~/.gemini/settings.json`, `~/.gemini/GEMINI.md`, `~/.gemini/config/mcp_config.json`, `~/.gemini/config/skills/token-shield/SKILL.md` | `GEMINI.md`, `.geminiignore`, `.agents/rules/token-saver.md`, `.agents/skills/token-shield/SKILL.md` |
-| **GitHub Copilot (VS Code)** | `Code/User/mcp.json` *(OS path)* | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.copilotignore`, `.vscode/mcp.json` |
-| **AWS Kiro** | `~/.kiro/settings/mcp.json`, `~/.kiro/steering/token-shield.md`, `~/.kiro/settings/kiroignore`, `~/.kiro/hooks/token-shield.json` | `.kiro/steering/{core,java,ts,handoff}.md`, `.kiroignore`, `.kiro/settings/mcp.json`, `.kiro/hooks/token-shield.json` |
+| `kb_brief` | `root="."`, `scope="both"`, `max_chars=1800` | `token-shield kb brief [--root .] [--scope both]` |
+| `kb_save` | `key`*, `summary`*, `topic="general"`, `kind="fact"`, `scope="repo"`, `source_files=[]`, `tokens_burnt=0`, `root="."` | `token-shield kb save <key> "<sum>" [--scope repo\|global] [--files a,b]` |
+| `kb_recall` | `query=""`, `topic=""`, `kind=""`, `scope="both"`, `max_items=12`, `root="."` | `token-shield kb recall [query] [--topic T] [--kind K]` |
+| `kb_export` | `root="."`, `scope="both"`, `max_chars=2400` | `token-shield kb export [--scope both]` |
+| `kb_delete` | `key_or_id`*, `scope="repo"`, `root="."` | `token-shield kb delete <key_or_id> [--scope repo\|global\|both]` |
+| `run_compact` | `command`*, `cwd`, `max_errors=20`, `tail_lines=20` | `token-shield run [--cwd D] -- <cmd...>` |
+| `repo_map` | `root="."`, `max_files=80` | `token-shield map [dir] [--max-files 80]` |
+| `read_slice` | `path`*, `start_line=1`, `end_line=120`, `force=false` | `token-shield slice <file> [start] [end] [--force]` |
+| `local_worker` | `task`*, `text`, `file_path`, `backend="auto"` | `token-shield local "<task>" [--text T \| --file P \| --stdin] [--backend B]` |
+| `session_metrics` *(Py/Node/Ruby)* | `root="."`, `session_id="all"`, `budget=200000` | `metrics` *(Node/Ruby)* or `token-shield ui` *(Python)* |
+| `get_stats` | *(none)* | `token-shield stats [--json]` |
 
-## Model routing (`local_worker`)
+*\*required parameter.* Extra Python-only CLI commands: `init`, `install-global`, `kb bootstrap`, `handoff`, `ui`.
 
-When you pass `--backend auto`, it tries backends in this order:
+---
 
-1. **`ollama`** (`http://127.0.0.1:11434`, default `qwen2.5:7b`) — runs locally, zero cloud tokens.
-2. **`openai_compat`** (`TOKEN_SHIELD_OPENAI_URL` + `TOKEN_SHIELD_OPENAI_MODEL`) — works with LM Studio, llama.cpp, vLLM, OpenRouter, Groq, DeepSeek, OpenAI, or Azure AI Foundry.
-3. **`anthropic`** (`ANTHROPIC_API_KEY`, default `claude-haiku-5-5`).
-4. **`gemini`** (`GEMINI_API_KEY`, default `gemini-helium`).
+## 12. Environment variables
 
-*Note for GitHub Copilot users:* GitHub retired the `models.github.ai` inference endpoint on July 30, 2026. Copilot uses this repo as an MCP server, and `local_worker` points at Ollama, Azure AI Foundry (`openai_compat`), Anthropic, or Gemini.
-
-## The 10 tools
-
-| CLI | MCP tool | What it does |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `token-shield kb brief [--scope both]` | `kb_brief` | Loads a short card of repo + global notes with `[FRESH]` / `[STALE]` tags |
-| `token-shield kb save <key> "<note>"` | `kb_save` | Saves a note with optional `--files` SHA-256 hashes and `--scope repo\|global` |
-| `token-shield kb recall [query]` | `kb_recall` | Searches saved notes by text, topic, or kind |
-| `token-shield kb export [--scope both]` | `kb_export` | Prints a Markdown card you can paste into any non-MCP chat |
-| `token-shield kb delete <key>` | `kb_delete` | Removes an old note |
-| `token-shield run -- <cmd>` | `run_compact` | Saves full stdout/stderr to disk; returns exit code, errors, and tail |
-| `token-shield map [dir]` | `repo_map` | Lists files, line counts, and top symbols across 24+ extensions (Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, C/C++) |
-| `token-shield slice <file> [start] [end]` | `read_slice` | Reads a line range; returns `UNCHANGED` if that exact slice is already cached |
-| `token-shield local "<task>" --file <p>` | `local_worker` | Hands log summaries, commit drafts, or JSON extraction to a cheaper/local model |
-| `token-shield ui [--port 8765] [--export board.html]` | `session_metrics` | Comfy-style local node board (or chat readout) for **Tokens Available**, **Burnt**, and **Saved** per session |
-| `token-shield stats [--json]` | `get_stats` | Prints rough token savings grouped by tool and host |
+| `TOKEN_SHIELD_HOME` | `~/.token-shield` | Folder for `global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, `ui_budget.json`, and `logs/` |
+| `TOKEN_SHIELD_HOST` | `cli` *(or `<rt>-cli`)* | Host tag written into telemetry |
+| `TOKEN_SHIELD_SESSION` | `<host>-<YYYYMMDD>` | Optional explicit session ID to group calls in the Token Board UI |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |
+| `TOKEN_SHIELD_OLLAMA_MODEL` | `qwen2.5:7b` | Ollama model name |
+| `TOKEN_SHIELD_OPENAI_URL` | *(unset)* | Base URL for any OpenAI-compatible `/chat/completions` endpoint |
+| `TOKEN_SHIELD_OPENAI_MODEL` | *(unset)* | Model ID for `openai_compat` |
+| `TOKEN_SHIELD_OPENAI_API_KEY` | *(unset)* | Optional bearer key for remote OpenAI-compatible APIs |
+| `ANTHROPIC_API_KEY` | *(unset)* | Key for `anthropic` backend |
+| `TOKEN_SHIELD_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic model ID |
+| `GEMINI_API_KEY` | *(unset)* | Key for `gemini` backend |
+| `TOKEN_SHIELD_GEMINI_MODEL` | `gemini-helium` | Gemini model on Interactions API `v1` |
 
-Extra Python-only helpers: `token-shield init`, `token-shield install-global`, `token-shield kb bootstrap`, and `token-shield handoff`.
+---
 
-## Privacy & license
+## 13. Common gotchas & privacy
 
-- Telemetry, cached hashes, raw logs, and `global_kb.json` stay on your machine inside `~/.token-shield/`.
-- `.env*` files are gitignored. No cloud API is contacted unless you explicitly set a key and hit a fallback route.
-- MIT licensed — see [LICENSE](LICENSE).
+- **Undo a global install:** Every modified file gets a `<file>.token-shield.bak` sibling. Move it back to revert.
+- **Invalid JSON error during `install-global`:** Strict JSON is required — strip comments or trailing commas in existing `mcp.json` files first.
+- **Homebrew `node` crashes with `libllhttp` mismatch after installing `rust`:** Run `brew upgrade node` so Node relinks against the new `llhttp`.
+- **Rust HTTPS fails:** Make sure `curl` is on `PATH` (only needed for `https://` fallback APIs; local Ollama doesn't need it).
+- **`UNCHANGED` when you actually want the code again:** Pass `force=true` (MCP) or `--force` (CLI).
+- **Reset local state:** Delete `~/.token-shield/telemetry.jsonl`, `slice_cache.json`, or `global_kb.json`.
+- **Privacy:** Everything stays on your machine. No phone-home analytics, no background uploads. Cloud APIs are only called if you explicitly configure keys and hit a `local_worker` fallback route.
 
-More detail: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**
+## License
+
+MIT — see [LICENSE](LICENSE). Further reading: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**.
