@@ -1,4 +1,4 @@
-package tokenshield;
+package brktokencarry;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +22,7 @@ public final class KnowledgeStore {
     private KnowledgeStore() {}
 
     public static Path kbPath(Path base, String scope) {
-        return "global".equals(scope) ? Core.stateDir().resolve("global_kb.json") : base.resolve(".token-shield").resolve("kb.json");
+        return "global".equals(scope) ? Core.stateDir().resolve("global_kb.json") : base.resolve(".brk-token-carry").resolve("kb.json");
     }
 
     private static Map<String, Object> emptyKb(String label, String scope) {
@@ -327,7 +327,7 @@ public final class KnowledgeStore {
         }
         StringBuilder body = new StringBuilder();
         long originSum = formatEntries(base, picked, body);
-        String card = "# token-shield Knowledge Card — " + base.getFileName() + " (scope=" + normScope + ")\n"
+        String card = "# brk-token-carry Knowledge Card — " + base.getFileName() + " (scope=" + normScope + ")\n"
             + "> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama).\n\n" + body + "\n";
         Core.recordTelemetry("kb_export", (int) Math.max(card.length(), originSum * 4), card.length(), host, "kb-export-" + normScope, String.valueOf(base.getFileName()));
         return card;

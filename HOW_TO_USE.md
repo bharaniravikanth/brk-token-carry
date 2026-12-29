@@ -1,8 +1,8 @@
-# How to use token-shield
+# How to use brk-token-carry
 
-A practical walkthrough for setting up `token-shield` globally or inside a single repo, keeping notes across sessions, and running it with Claude Code, Gemini CLI / Antigravity, GitHub Copilot, or AWS Kiro.
+A practical walkthrough for setting up `brk-token-carry` globally or inside a single repo, keeping notes across sessions, and running it with Claude Code, Gemini CLI / Antigravity, GitHub Copilot, or AWS Kiro.
 
-If you want to run it on **Java 21, Go, or Rust** instead of Python, jump to **[RUNTIMES.md](RUNTIMES.md)**. The agent skill file is at **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**.
+If you want to run it on **Java 21, Go, or Rust** instead of Python, jump to **[RUNTIMES.md](RUNTIMES.md)**. The agent skill file is at **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**.
 
 ## 1. What you need
 
@@ -13,31 +13,31 @@ If you want to run it on **Java 21, Go, or Rust** instead of Python, jump to **[
 ## 2. Install and check the Python CLI
 
 ```bash
-cd token-shield
+cd brk-token-carry
 pip install -e .
 python3 -m unittest discover -s tests -v
 ```
 
-If you don't want an editable install in site-packages, prefix commands with `PYTHONPATH=/abs/path/to/token-shield/src python3 -m token_shield.cli ...`.
+If you don't want an editable install in site-packages, prefix commands with `PYTHONPATH=/abs/path/to/brk-token-carry/src python3 -m brk_token_carry.cli ...`.
 
 ## 3. Global setup (one command for all 4 editors)
 
 Always run `--dry-run` first so you see exactly which files will be touched:
 
 ```bash
-token-shield install-global --hosts all --runtime python --dry-run
-token-shield install-global --hosts all --runtime python
+brk-token-carry install-global --hosts all --runtime python --dry-run
+brk-token-carry install-global --hosts all --runtime python
 ```
 
 Swap `--runtime python` for `java`, `go`, `rust`, `node`, or `ruby`.
 
-Existing files are never wiped. Before editing an existing JSON or Markdown file, `install-global` saves a copy ending in `.token-shield.bak`, keeps all your other MCP servers untouched, and writes rules inside `<!-- token-shield:start -->` / `<!-- token-shield:end -->` markers so re-running doesn't duplicate text.
+Existing files are never wiped. Before editing an existing JSON or Markdown file, `install-global` saves a copy ending in `.brk-token-carry.bak`, keeps all your other MCP servers untouched, and writes rules inside `<!-- brk-token-carry:start -->` / `<!-- brk-token-carry:end -->` markers so re-running doesn't duplicate text.
 
 What gets updated:
 - **Claude Code:** `~/.claude.json` and `~/.claude/CLAUDE.md`.
-- **Gemini CLI / Antigravity:** `~/.gemini/settings.json`, `~/.gemini/GEMINI.md`, `~/.gemini/config/mcp_config.json`, and `~/.gemini/config/skills/token-shield/SKILL.md`.
+- **Gemini CLI / Antigravity:** `~/.gemini/settings.json`, `~/.gemini/GEMINI.md`, `~/.gemini/config/mcp_config.json`, and `~/.gemini/config/skills/brk-token-carry/SKILL.md`.
 - **GitHub Copilot (VS Code):** `~/Library/Application Support/Code/User/mcp.json` on macOS, `~/.config/Code/User/mcp.json` on Linux, or `%APPDATA%\Code\User\mcp.json` on Windows.
-- **AWS Kiro:** `~/.kiro/settings/mcp.json` (with read-only tools pre-approved), `~/.kiro/steering/token-shield.md`, `~/.kiro/settings/kiroignore`, and `~/.kiro/hooks/token-shield.json`.
+- **AWS Kiro:** `~/.kiro/settings/mcp.json` (with read-only tools pre-approved), `~/.kiro/steering/brk-token-carry.md`, `~/.kiro/settings/kiroignore`, and `~/.kiro/hooks/brk-token-carry.json`.
 
 Want only one or two? Pass `--hosts claude,kiro`.
 
@@ -46,45 +46,45 @@ Want only one or two? Pass `--hosts claude,kiro`.
 If you prefer keeping config checked into a repository instead of your home folder:
 
 ```bash
-token-shield init /path/to/your-repo --hosts all --runtime python
+brk-token-carry init /path/to/your-repo --hosts all --runtime python
 ```
 
 Existing files are skipped unless you pass `--overwrite`.
 
 - **Claude Code** reads `CLAUDE.md`, `.claudeignore`, and `.mcp.json` automatically. Tip: turn off MCP servers you aren't using in `~/.claude.json` because every active server sends its tool schema on every turn.
-- **Gemini CLI / Antigravity** reads `GEMINI.md`, `.geminiignore`, `.agents/rules/token-saver.md`, and loads `.agents/skills/token-shield/SKILL.md` only when relevant.
+- **Gemini CLI / Antigravity** reads `GEMINI.md`, `.geminiignore`, `.agents/rules/token-saver.md`, and loads `.agents/skills/brk-token-carry/SKILL.md` only when relevant.
 - **GitHub Copilot** reads `.github/copilot-instructions.md` always, language files in `.github/instructions/` only on matching globs (`*.java`, `*.ts`/`*.tsx`), and `.vscode/mcp.json`.
-- **AWS Kiro** reads `.kiro/steering/core.md` always, `java.md`/`ts.md` on `fileMatch`, `handoff.md` when you type `#handoff`, `.kiroignore`, `.kiro/settings/mcp.json`, and runs `stats` on session stop via `.kiro/hooks/token-shield.json`.
+- **AWS Kiro** reads `.kiro/steering/core.md` always, `java.md`/`ts.md` on `fileMatch`, `handoff.md` when you type `#handoff`, `.kiroignore`, `.kiro/settings/mcp.json`, and runs `stats` on session stop via `.kiro/hooks/brk-token-carry.json`.
 
 ## 5. Carry knowledge across sessions
 
 You get two note stores:
-- **`repo`** (`.token-shield/kb.json`) — facts about the current codebase.
-- **`global`** (`~/.token-shield/global_kb.json`) — habits and standards you want carried into every repo and editor.
+- **`repo`** (`.brk-token-carry/kb.json`) — facts about the current codebase.
+- **`global`** (`~/.brk-token-carry/global_kb.json`) — habits and standards you want carried into every repo and editor.
 
 Reads default to `both`, merging them together.
 
 ```bash
 # Optional: seed a repo once from repo_map (and local Ollama if running)
-token-shield kb bootstrap --root /path/to/repo
+brk-token-carry kb bootstrap --root /path/to/repo
 
 # Save a project fact tied to a source file hash
-token-shield kb save auth-flow "verify() checks HS256 bearer tokens in AuthMiddleware" \
+brk-token-carry kb save auth-flow "verify() checks HS256 bearer tokens in AuthMiddleware" \
   --topic auth --kind arch --scope repo --files src/auth.py --tokens-burnt 12000 --host claude
 
 # Save a global rule you want in every future project
-token-shield kb save logging-rule "Use structured SLF4J key-value logs, never System.out." \
+brk-token-carry kb save logging-rule "Use structured SLF4J key-value logs, never System.out." \
   --topic standards --kind fact --scope global --tokens-burnt 4000 --host kiro
 
 # Start your next session (any editor, any runtime) with the short merged card
-token-shield kb brief --root /path/to/repo --scope both
+brk-token-carry kb brief --root /path/to/repo --scope both
 
 # Using a browser chat with no MCP? Export a Markdown card and paste it once
-token-shield kb export --root /path/to/repo --scope both
+brk-token-carry kb export --root /path/to/repo --scope both
 
 # Search or remove notes
-token-shield kb recall "auth" --scope both
-token-shield kb delete auth-flow --scope repo
+brk-token-carry kb recall "auth" --scope both
+brk-token-carry kb delete auth-flow --scope repo
 ```
 
 If `src/auth.py` gets edited later, `kb brief` and `kb recall` mark that one line `[STALE: auth.py]` and leave everything else `[FRESH]`.
@@ -93,19 +93,19 @@ If `src/auth.py` gets edited later, `kb brief` and `kb recall` mark that one lin
 
 ### Trim noisy builds, tests, or ffmpeg logs
 ```bash
-token-shield run --host claude -- mvn test -Dtest=PaymentServiceTest
-token-shield run --host gemini -- ffmpeg -i input.mp4 -c:v libx264 output.mp4
+brk-token-carry run --host claude -- mvn test -Dtest=PaymentServiceTest
+brk-token-carry run --host gemini -- ffmpeg -i input.mp4 -c:v libx264 output.mp4
 ```
-The full output is saved in `~/.token-shield/logs/cmd_*.log` in case you need to inspect it later. Only the exit code, unique error/warning lines, and the last 20 lines come back.
+The full output is saved in `~/.brk-token-carry/logs/cmd_*.log` in case you need to inspect it later. Only the exit code, unique error/warning lines, and the last 20 lines come back.
 
 ### Map a repo before opening files
 ```bash
-token-shield map /path/to/repo --max-files 60
+brk-token-carry map /path/to/repo --max-files 60
 ```
 
 ### Read only the lines you need
 ```bash
-token-shield slice src/token_shield/compactor.py 1 80
+brk-token-carry slice src/brk_token_carry/compactor.py 1 80
 # Run it again with no edits -> returns UNCHANGED (cached sha256=...)
 # Add --force if you really want the text resent
 ```
@@ -113,40 +113,40 @@ token-shield slice src/token_shield/compactor.py 1 80
 ### Send grunt work to a cheaper or local model
 ```bash
 # Auto tries: ollama -> openai_compat -> anthropic -> gemini
-token-shield local "Summarize the root cause in 3 bullets" --file ~/.token-shield/logs/cmd_latest.log
+brk-token-carry local "Summarize the root cause in 3 bullets" --file ~/.brk-token-carry/logs/cmd_latest.log
 
 # Local only (zero cloud tokens)
-token-shield local "Write a short conventional commit message" --stdin --backend ollama < diff.txt
+brk-token-carry local "Write a short conventional commit message" --stdin --backend ollama < diff.txt
 
 # OpenAI-compatible server (LM Studio, llama.cpp, vLLM, OpenRouter, Groq, DeepSeek, Azure AI Foundry)
-export TOKEN_SHIELD_OPENAI_URL="http://127.0.0.1:1234/v1"
-export TOKEN_SHIELD_OPENAI_MODEL="your-model-id"
-token-shield local "Summarize this diff" --stdin --backend openai_compat < diff.txt
+export BRK_TOKEN_CARRY_OPENAI_URL="http://127.0.0.1:1234/v1"
+export BRK_TOKEN_CARRY_OPENAI_MODEL="your-model-id"
+brk-token-carry local "Summarize this diff" --stdin --backend openai_compat < diff.txt
 
 # Anthropic Haiku 5.5
 export ANTHROPIC_API_KEY="sk-ant-..."
-token-shield local "Extract unique error codes as JSON" --file app.log --backend anthropic
+brk-token-carry local "Extract unique error codes as JSON" --file app.log --backend anthropic
 
 # Gemini Helium
 export GEMINI_API_KEY="..."
-token-shield local "Extract unique error codes as JSON" --file app.log --backend gemini
+brk-token-carry local "Extract unique error codes as JSON" --file app.log --backend gemini
 ```
 
 ### Open the Comfy-style Token Board
 ```bash
 # Live local dashboard (auto-refreshes every 3s, zero internet needed)
-token-shield ui --port 8765 --budget 200000
+brk-token-carry ui --port 8765 --budget 200000
 
 # Or export a standalone offline HTML snapshot
-token-shield ui --export token-board.html
+brk-token-carry ui --export token-board.html
 ```
 Shows **Tokens Available**, **Tokens Burnt**, and **Tokens Saved** per session with connected flow nodes, model budget presets (`Claude/Kiro 200K`, `Copilot 128K`, `Gemini 1M`, or custom), per-tool bars, host pills, KB health (`[FRESH]` / `[STALE]`), and a `Preview` button if you haven't logged any calls yet.
 
 ### Checkpoint a long chat & check stats
 ```bash
-token-shield handoff --out HANDOFF.md
-token-shield stats
-token-shield stats --json
+brk-token-carry handoff --out HANDOFF.md
+brk-token-carry stats
+brk-token-carry stats --json
 ```
 
 When a thread gets bloated, fill out the short `HANDOFF.md` and start a fresh chat with only that file attached.
@@ -155,22 +155,22 @@ When a thread gets bloated, fill out the short `HANDOFF.md` and start a fresh ch
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TOKEN_SHIELD_HOME` | `~/.token-shield` | Folder for `global_kb.json`, `telemetry.jsonl`, `slice_cache.json`, and `logs/` |
-| `TOKEN_SHIELD_HOST` | `cli` | Host label logged in telemetry |
+| `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.json`, `telemetry.jsonl`, `slice_cache.json`, and `logs/` |
+| `BRK_TOKEN_CARRY_HOST` | `cli` | Host label logged in telemetry |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |
-| `TOKEN_SHIELD_OLLAMA_MODEL` | `qwen2.5:7b` | Ollama model name |
-| `TOKEN_SHIELD_OPENAI_URL` | *(unset)* | Base URL (ending in `/v1` or Azure AI Foundry URL) |
-| `TOKEN_SHIELD_OPENAI_MODEL` | *(unset)* | Model ID for `openai_compat` |
-| `TOKEN_SHIELD_OPENAI_API_KEY` | *(unset)* | Optional bearer key for remote endpoints |
+| `BRK_TOKEN_CARRY_OLLAMA_MODEL` | `qwen2.5:7b` | Ollama model name |
+| `BRK_TOKEN_CARRY_OPENAI_URL` | *(unset)* | Base URL (ending in `/v1` or Azure AI Foundry URL) |
+| `BRK_TOKEN_CARRY_OPENAI_MODEL` | *(unset)* | Model ID for `openai_compat` |
+| `BRK_TOKEN_CARRY_OPENAI_API_KEY` | *(unset)* | Optional bearer key for remote endpoints |
 | `ANTHROPIC_API_KEY` | *(unset)* | Key for `anthropic` backend |
-| `TOKEN_SHIELD_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic model ID |
+| `BRK_TOKEN_CARRY_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic model ID |
 | `GEMINI_API_KEY` | *(unset)* | Key for `gemini` backend |
-| `TOKEN_SHIELD_GEMINI_MODEL` | `gemini-helium` | Gemini Interactions API model ID |
+| `BRK_TOKEN_CARRY_GEMINI_MODEL` | `gemini-helium` | Gemini Interactions API model ID |
 
 ## 8. When something goes wrong
 
 - **`local_worker` can't reach Ollama:** Start it (`ollama serve`), check `ollama list`, or pass `--backend anthropic` / `gemini` / `openai_compat`.
 - **`install-global` refuses to touch a JSON file:** The existing `mcp.json` probably has comments or trailing commas. Clean it up into strict JSON and re-run.
-- **Want to undo a global edit:** Rename `<file>.token-shield.bak` back over `<file>`.
+- **Want to undo a global edit:** Rename `<file>.brk-token-carry.bak` back over `<file>`.
 - **Slice cache says `UNCHANGED` when you want the lines:** Pass `--force` (CLI) or `force=true` (MCP).
-- **Start telemetry fresh:** Delete `~/.token-shield/telemetry.jsonl` or `~/.token-shield/slice_cache.json`.
+- **Start telemetry fresh:** Delete `~/.brk-token-carry/telemetry.jsonl` or `~/.brk-token-carry/slice_cache.json`.

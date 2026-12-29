@@ -1,4 +1,4 @@
-package tokenshield;
+package brktokencarry;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -143,7 +143,7 @@ public final class McpServer {
             case "initialize" -> resp.put("result", Map.of(
                 "protocolVersion", Json.asString(params.get("protocolVersion"), PROTOCOL),
                 "capabilities", Map.of("tools", Map.of()),
-                "serverInfo", Map.of("name", "token-shield", "version", VERSION, "runtime", "java")
+                "serverInfo", Map.of("name", "brk-token-carry", "version", VERSION, "runtime", "java")
             ));
             case "notifications/initialized", "notifications/cancelled" -> { return null; }
             case "ping" -> resp.put("result", Map.of());

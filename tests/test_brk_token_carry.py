@@ -1,4 +1,4 @@
-"""Unit & integration tests for token-shield."""
+"""Unit & integration tests for brk-token-carry."""
 
 from __future__ import annotations
 
@@ -16,12 +16,12 @@ if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
 
-class TestTokenShield(unittest.TestCase):
+class TestBrkTokenCarry(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.tmp_path = Path(self.tmp.name)
-        os.environ["TOKEN_SHIELD_HOME"] = str(self.tmp_path / "state")
-        from token_shield import slice_cache, telemetry
+        os.environ["BRK_TOKEN_CARRY_HOME"] = str(self.tmp_path / "state")
+        from brk_token_carry import slice_cache, telemetry
         telemetry.STATE_DIR = self.tmp_path / "state"
         telemetry.TELEMETRY_FILE = telemetry.STATE_DIR / "telemetry.jsonl"
         slice_cache.CACHE_FILE = telemetry.STATE_DIR / "slice_cache.json"
@@ -30,7 +30,7 @@ class TestTokenShield(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_compactor_strips_noise_and_keeps_errors(self) -> None:
-        from token_shield.compactor import compact_text
+        from brk_token_carry.compactor import compact_text
         noisy = "\n".join(
             ["\x1b[32mINFO: compiling...\x1b[0m"] * 80
             + ["frame= 120 fps=24 elapsed=00:05"] * 50
@@ -42,7 +42,7 @@ class TestTokenShield(unittest.TestCase):
         self.assertLess(len(out), len(noisy) // 4)
 
     def test_run_compact_archives_raw_log_and_records_telemetry(self) -> None:
-        from token_shield import compactor, telemetry
+        from brk_token_carry import compactor, telemetry
         cmd = f'{sys.executable} -c "print(\'ok line\\n\' * 300); print(\'ERROR: boom\')"'
         res = compactor.run_compact(cmd, host="kiro")
         self.assertEqual(res["exit_code"], 0)
@@ -53,7 +53,7 @@ class TestTokenShield(unittest.TestCase):
         self.assertGreater(stats["saved_est_tokens"], 500)
 
     def test_repo_map_python_and_java(self) -> None:
-        from token_shield.repo_map import build_repo_map
+        from brk_token_carry.repo_map import build_repo_map
         (self.tmp_path / "app.py").write_text("class Greeter:\n    def hello(self):\n        return 'hi'\n", encoding="utf-8")
         (self.tmp_path / "Main.java").write_text("@RestController\npublic class Main {\n    public static void main(String[] a) {\n    }\n}\n", encoding="utf-8")
         m = build_repo_map(self.tmp_path)
@@ -63,18 +63,18 @@ class TestTokenShield(unittest.TestCase):
         self.assertNotIn("return 'hi'", m)
 
     def test_runtime_switching_java_go_rust(self) -> None:
-        from token_shield.adapters import init_workspace, install_global
+        from brk_token_carry.adapters import init_workspace, install_global
         for rt, marker in [
-            ("java", "token-shield.jar"),
-            ("go", "runtimes/go/bin/token-shield"),
-            ("rust", "runtimes/rust/bin/token-shield"),
-            ("node", "token-shield.mjs"),
-            ("ruby", "token_shield.rb"),
+            ("java", "brk-token-carry.jar"),
+            ("go", "runtimes/go/bin/brk-token-carry"),
+            ("rust", "runtimes/rust/bin/brk-token-carry"),
+            ("node", "brk-token-carry.mjs"),
+            ("ruby", "brk_token_carry.rb"),
         ]:
             out = self.tmp_path / f"proj_{rt}"
             res = init_workspace(out, hosts=["claude", "kiro", "copilot"], runtime=rt)
             self.assertEqual(res["runtime"], rt)
-            claude_mcp = json.loads((out / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["token-shield"]
+            claude_mcp = json.loads((out / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["brk-token-carry"]
             serialized = json.dumps(claude_mcp)
             self.assertIn(marker, serialized)
             g = install_global(hosts=["kiro"], runtime=rt, home_dir=self.tmp_path / f"home_{rt}", platform_name="darwin")
@@ -83,7 +83,7 @@ class TestTokenShield(unittest.TestCase):
             self.assertIn(marker, json.dumps(kiro_mcp))
 
     def test_repo_map_polyglot_extensions(self) -> None:
-        from token_shield.repo_map import build_repo_map
+        from brk_token_carry.repo_map import build_repo_map
         (self.tmp_path / "App.cs").write_text("public class OrderService {}\n", encoding="utf-8")
         (self.tmp_path / "schema.sql").write_text("CREATE TABLE invoices (id INT);\n", encoding="utf-8")
         (self.tmp_path / "infra.tf").write_text('resource "aws_s3_bucket" "logs" {}\n', encoding="utf-8")
@@ -95,7 +95,7 @@ class TestTokenShield(unittest.TestCase):
             self.assertIn(expected, m)
 
     def test_slice_cache_hit(self) -> None:
-        from token_shield.slice_cache import read_slice
+        from brk_token_carry.slice_cache import read_slice
         f = self.tmp_path / "demo.txt"
         f.write_text("\n".join(f"line {i}" for i in range(1, 201)), encoding="utf-8")
         first = read_slice(f, 10, 20)
@@ -106,7 +106,7 @@ class TestTokenShield(unittest.TestCase):
         self.assertIn("10: line 10", forced)
 
     def test_init_all_four_hosts(self) -> None:
-        from token_shield.adapters import init_workspace
+        from brk_token_carry.adapters import init_workspace
         out = self.tmp_path / "proj"
         res = init_workspace(out, hosts=["all"])
         self.assertEqual(set(res["hosts"]), {"claude", "gemini", "copilot", "kiro"})
@@ -116,7 +116,7 @@ class TestTokenShield(unittest.TestCase):
             ".mcp.json",
             "GEMINI.md",
             ".geminiignore",
-            ".agents/skills/token-shield/SKILL.md",
+            ".agents/skills/brk-token-carry/SKILL.md",
             ".github/copilot-instructions.md",
             ".copilotignore",
             ".vscode/mcp.json",
@@ -125,12 +125,12 @@ class TestTokenShield(unittest.TestCase):
             ".kiro/steering/handoff.md",
             ".kiroignore",
             ".kiro/settings/mcp.json",
-            ".kiro/hooks/token-shield.json",
+            ".kiro/hooks/brk-token-carry.json",
         ]:
             self.assertTrue((out / expected).exists(), f"Missing {expected}")
 
     def test_install_global_non_destructive_and_idempotent(self) -> None:
-        from token_shield.adapters import install_global
+        from brk_token_carry.adapters import install_global
         fake_home = self.tmp_path / "home"
         (fake_home / ".claude").mkdir(parents=True)
         (fake_home / ".claude.json").write_text(json.dumps({"mcpServers": {"existing-tool": {"command": "echo"}}}), encoding="utf-8")
@@ -144,32 +144,32 @@ class TestTokenShield(unittest.TestCase):
 
         res = install_global(hosts=["all"], home_dir=fake_home, platform_name="darwin")
         self.assertEqual(set(res["hosts"]), {"claude", "gemini", "copilot", "kiro"})
-        self.assertTrue((fake_home / ".claude.json.token-shield.bak").exists())
-        self.assertTrue((fake_home / ".gemini" / "config" / "mcp_config.json.token-shield.bak").exists())
+        self.assertTrue((fake_home / ".claude.json.brk-token-carry.bak").exists())
+        self.assertTrue((fake_home / ".gemini" / "config" / "mcp_config.json.brk-token-carry.bak").exists())
 
         claude_cfg = json.loads((fake_home / ".claude.json").read_text(encoding="utf-8"))
         self.assertIn("existing-tool", claude_cfg["mcpServers"])
-        self.assertIn("token-shield", claude_cfg["mcpServers"])
+        self.assertIn("brk-token-carry", claude_cfg["mcpServers"])
 
         claude_md = (fake_home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
         self.assertIn("My Personal Rule", claude_md)
-        self.assertIn("<!-- token-shield:start -->", claude_md)
+        self.assertIn("<!-- brk-token-carry:start -->", claude_md)
 
         ag_cfg = json.loads((fake_home / ".gemini" / "config" / "mcp_config.json").read_text(encoding="utf-8"))
         self.assertIn("cavalry", ag_cfg["mcpServers"])
-        self.assertIn("token-shield", ag_cfg["mcpServers"])
-        self.assertTrue((fake_home / ".gemini" / "config" / "skills" / "token-shield" / "SKILL.md").exists())
+        self.assertIn("brk-token-carry", ag_cfg["mcpServers"])
+        self.assertTrue((fake_home / ".gemini" / "config" / "skills" / "brk-token-carry" / "SKILL.md").exists())
         self.assertTrue((fake_home / "Library" / "Application Support" / "Code" / "User" / "mcp.json").exists())
         self.assertTrue((fake_home / ".kiro" / "settings" / "mcp.json").exists())
-        self.assertTrue((fake_home / ".kiro" / "steering" / "token-shield.md").exists())
+        self.assertTrue((fake_home / ".kiro" / "steering" / "brk-token-carry.md").exists())
 
         # Re-running updates idempotently (no duplicate marker blocks)
         install_global(hosts=["claude"], home_dir=fake_home, platform_name="darwin")
         claude_md_2 = (fake_home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
-        self.assertEqual(claude_md_2.count("<!-- token-shield:start -->"), 1)
+        self.assertEqual(claude_md_2.count("<!-- brk-token-carry:start -->"), 1)
 
     def test_mcp_stdio_handshake_and_tools(self) -> None:
-        env = dict(os.environ, PYTHONPATH=SRC, TOKEN_SHIELD_HOME=str(self.tmp_path / "mcp_state"), TOKEN_SHIELD_HOST="gemini")
+        env = dict(os.environ, PYTHONPATH=SRC, BRK_TOKEN_CARRY_HOME=str(self.tmp_path / "mcp_state"), BRK_TOKEN_CARRY_HOST="gemini")
         reqs = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -179,7 +179,7 @@ class TestTokenShield(unittest.TestCase):
         ]
         stdin_data = "\n".join(json.dumps(r) for r in reqs) + "\n"
         proc = subprocess.run(
-            [sys.executable, "-m", "token_shield.mcp_server"],
+            [sys.executable, "-m", "brk_token_carry.mcp_server"],
             input=stdin_data,
             text=True,
             capture_output=True,
@@ -189,7 +189,7 @@ class TestTokenShield(unittest.TestCase):
         )
         resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
         self.assertEqual(len(resps), 4)
-        self.assertEqual(resps[0]["result"]["serverInfo"]["name"], "token-shield")
+        self.assertEqual(resps[0]["result"]["serverInfo"]["name"], "brk-token-carry")
         tool_names = [t["name"] for t in resps[1]["result"]["tools"]]
         self.assertEqual(
             tool_names,
@@ -210,7 +210,7 @@ class TestTokenShield(unittest.TestCase):
         self.assertIn("Total Calls : 1", resps[3]["result"]["content"][0]["text"])
 
     def test_kb_repo_and_global_scope_staleness_and_export(self) -> None:
-        from token_shield import knowledge_store, telemetry
+        from brk_token_carry import knowledge_store, telemetry
         src = self.tmp_path / "auth.py"
         src.write_text("def verify(tok): return True\n", encoding="utf-8")
 
@@ -257,7 +257,7 @@ class TestTokenShield(unittest.TestCase):
 
         # Export Markdown Knowledge Card for non-MCP / web chat models
         card = knowledge_store.kb_export(root=self.tmp_path, scope="both", host="cli")
-        self.assertIn("# token-shield Knowledge Card", card)
+        self.assertIn("# brk-token-carry Knowledge Card", card)
         self.assertIn("global-style", card)
         self.assertIn("auth-flow", card)
 
@@ -272,10 +272,10 @@ class TestTokenShield(unittest.TestCase):
         self.assertFalse(knowledge_store.kb_delete("global-style", root=self.tmp_path, scope="both"))
 
     def test_local_worker_openai_compat_routing(self) -> None:
-        from token_shield import local_worker, telemetry
+        from brk_token_carry import local_worker, telemetry
         with (
-            mock.patch.dict(os.environ, {"TOKEN_SHIELD_OPENAI_URL": "http://127.0.0.1:1234/v1", "TOKEN_SHIELD_OPENAI_MODEL": "demo-local"}),
-            mock.patch("token_shield.local_worker._call_openai_compat", return_value="concise summary") as m_call,
+            mock.patch.dict(os.environ, {"BRK_TOKEN_CARRY_OPENAI_URL": "http://127.0.0.1:1234/v1", "BRK_TOKEN_CARRY_OPENAI_MODEL": "demo-local"}),
+            mock.patch("brk_token_carry.local_worker._call_openai_compat", return_value="concise summary") as m_call,
         ):
             res = local_worker.run_local_worker("summarize", text="x" * 4000, backend="openai_compat", host="copilot")
         m_call.assert_called_once()
@@ -285,13 +285,13 @@ class TestTokenShield(unittest.TestCase):
         self.assertGreater(stats["saved_est_tokens"], 900)
 
     def test_local_worker_anthropic_and_auto_fallback_order(self) -> None:
-        from token_shield import local_worker
+        from brk_token_carry import local_worker
         with (
-            mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-test", "TOKEN_SHIELD_ANTHROPIC_MODEL": "claude-haiku-5-5"}),
-            mock.patch("token_shield.local_worker._call_ollama", side_effect=RuntimeError("offline")),
-            mock.patch("token_shield.local_worker._call_openai_compat", side_effect=RuntimeError("unset")),
-            mock.patch("token_shield.local_worker._call_anthropic", return_value="haiku answer") as m_anth,
-            mock.patch("token_shield.local_worker._call_gemini", return_value="gemini answer") as m_gem,
+            mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-test", "BRK_TOKEN_CARRY_ANTHROPIC_MODEL": "claude-haiku-5-5"}),
+            mock.patch("brk_token_carry.local_worker._call_ollama", side_effect=RuntimeError("offline")),
+            mock.patch("brk_token_carry.local_worker._call_openai_compat", side_effect=RuntimeError("unset")),
+            mock.patch("brk_token_carry.local_worker._call_anthropic", return_value="haiku answer") as m_anth,
+            mock.patch("brk_token_carry.local_worker._call_gemini", return_value="gemini answer") as m_gem,
         ):
             res = local_worker.run_local_worker("triage", text="y" * 2000, backend="auto", host="claude")
         m_anth.assert_called_once()
@@ -301,7 +301,7 @@ class TestTokenShield(unittest.TestCase):
 
 
     def test_dashboard_sessions_budget_and_html_export(self) -> None:
-        from token_shield import dashboard, knowledge_store, telemetry
+        from brk_token_carry import dashboard, knowledge_store, telemetry
         telemetry.record("repo_map", 48000, 1200, host="claude", session_id="claude-a", note="spring-orders")
         telemetry.record("run_compact", 16000, 800, host="claude", session_id="claude-a", note="mvn test")
         telemetry.record("local_worker", 40000, 1000, host="kiro", session_id="kiro-b", note="ollama:qwen2.5:7b")

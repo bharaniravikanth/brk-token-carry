@@ -1,4 +1,4 @@
-package tokenshield;
+package brktokencarry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -40,7 +40,7 @@ public final class Core {
     );
     private static final Set<String> IGNORES = Set.of(
         ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__",
-        "dist", "build", "target", ".next", ".cache", "renders", "out", "coverage", ".token-shield"
+        "dist", "build", "target", ".next", ".cache", "renders", "out", "coverage", ".brk-token-carry"
     );
     private static final Set<String> CODE_EXTS = Set.of(
         ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".java", ".kt", ".go", ".rs", ".c", ".cpp", ".h"
@@ -59,9 +59,9 @@ public final class Core {
     private Core() {}
 
     public static Path stateDir() {
-        String env = System.getenv("TOKEN_SHIELD_HOME");
+        String env = System.getenv("BRK_TOKEN_CARRY_HOME");
         if (env != null && !env.isBlank()) return Paths.get(env).toAbsolutePath().normalize();
-        return Paths.get(System.getProperty("user.home"), ".token-shield");
+        return Paths.get(System.getProperty("user.home"), ".brk-token-carry");
     }
 
     public static Path telemetryFile() {
@@ -95,7 +95,7 @@ public final class Core {
 
     public static String hostTag(String explicit) {
         if (explicit != null && !explicit.isBlank()) return explicit;
-        String env = System.getenv("TOKEN_SHIELD_HOST");
+        String env = System.getenv("BRK_TOKEN_CARRY_HOST");
         return (env != null && !env.isBlank()) ? env : "java-cli";
     }
 
@@ -181,9 +181,9 @@ public final class Core {
             out.put("by_tool", bt);
             return Json.stringifyPretty(out);
         }
-        if (calls == 0) return "No telemetry recorded yet. Run `token-shield run -- <cmd>` or call an MCP tool.";
+        if (calls == 0) return "No telemetry recorded yet. Run `brk-token-carry run -- <cmd>` or call an MCP tool.";
         StringBuilder sb = new StringBuilder();
-        sb.append("token-shield Telemetry Summary (est. ~4 chars/token)\n");
+        sb.append("brk-token-carry Telemetry Summary (est. ~4 chars/token)\n");
         sb.append("=".repeat(54)).append('\n');
         sb.append(String.format("Total Calls : %d%n", calls));
         sb.append(String.format("Raw Tokens  : %,d%n", raw));

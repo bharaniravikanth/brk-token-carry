@@ -90,7 +90,7 @@ fn serve_mcp() {
                 ("result", json::obj(vec![
                     ("protocolVersion", Val::Str(params.str_or("protocolVersion", "2024-11-05").into())),
                     ("capabilities", json::obj(vec![("tools", json::obj(vec![]))])),
-                    ("serverInfo", json::obj(vec![("name", Val::Str("token-shield".into())), ("version", Val::Str(core::VERSION.into())), ("runtime", Val::Str("rust".into()))])),
+                    ("serverInfo", json::obj(vec![("name", Val::Str("brk-token-carry".into())), ("version", Val::Str(core::VERSION.into())), ("runtime", Val::Str("rust".into()))])),
                 ])),
             ])),
             "notifications/initialized" | "notifications/cancelled" => None,
@@ -139,7 +139,7 @@ fn pos_args(args: &[String], valued: &[&str]) -> Vec<String> {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 || matches!(args[1].as_str(), "help" | "--help") {
-        println!("token-shield (Rust zero-dependency runtime v{})\nCommands: mcp | map | slice | run | local | kb {{brief,save,recall,export,delete}} | stats | version", core::VERSION);
+        println!("brk-token-carry (Rust zero-dependency runtime v{})\nCommands: mcp | map | slice | run | local | kb {{brief,save,recall,export,delete}} | stats | version", core::VERSION);
         return;
     }
     let cmd = args[1].as_str();
@@ -147,7 +147,7 @@ fn main() {
     let host = flag_val(rest, "--host", "");
     match cmd {
         "mcp" => serve_mcp(),
-        "version" | "--version" => println!("token-shield {} (rust)", core::VERSION),
+        "version" | "--version" => println!("brk-token-carry {} (rust)", core::VERSION),
         "stats" => println!("{}", core::stats_summary(has_flag(rest, "--json"))),
         "map" => {
             let pos = pos_args(rest, &["--max-files", "--host"]);

@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "token-shield"
+name = "brk-token-carry"
 version = "1.3.0"
 description = "Zero-dependency MCP server & CLI (Python, Java 21, Go, Rust, Node.js, Ruby) with 24+ repo_map extensions, Comfy-style session token UI, and shared cross-session KB."
 readme = "README.md"
@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [{ name = "Bharani Ravi Kanth" }]
 
 [project.scripts]
-token-shield = "token_shield.cli:main"
+brk-token-carry = "brk_token_carry.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

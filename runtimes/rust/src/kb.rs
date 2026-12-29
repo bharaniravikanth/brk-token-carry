@@ -7,7 +7,7 @@ use crate::json::{self, Val};
 use crate::sha256::sha256_hex12;
 
 fn kb_path(base: &Path, scope: &str) -> PathBuf {
-    if scope == "global" { state_dir().join("global_kb.json") } else { base.join(".token-shield").join("kb.json") }
+    if scope == "global" { state_dir().join("global_kb.json") } else { base.join(".brk-token-carry").join("kb.json") }
 }
 
 fn empty_kb(label: &str, scope: &str) -> Val {
@@ -259,7 +259,7 @@ pub fn kb_export(root: &str, scope: &str, max_chars: usize, host: &str) -> Strin
         used += est;
     }
     let (body, origin) = format_items(&base, &picked);
-    let card = format!("# token-shield Knowledge Card — {bname} (scope={norm})\n> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama).\n\n{body}\n");
+    let card = format!("# brk-token-carry Knowledge Card — {bname} (scope={norm})\n> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama).\n\n{body}\n");
     record_telemetry("kb_export", card.len().max((origin * 4) as usize), card.len(), host, &format!("kb-export-{norm}"), &bname);
     card
 }

@@ -25,8 +25,8 @@
 
   <!-- Header -->
   <rect x="300" y="20" width="560" height="28" rx="14" fill="#13223d" stroke="#22d3ee" stroke-opacity="0.45"/>
-  <text x="580" y="38" text-anchor="middle" fill="#67e8f9" font-size="11.2" font-weight="700" letter-spacing="1">4 RUNTIMES (PYTHON · JAVA 21 · GO · RUST) × 4 HOSTS × ALL MODELS</text>
-  <text x="580" y="78" text-anchor="middle" fill="#f8fafc" font-size="30" font-weight="800">token-shield v1.2 Architecture</text>
+  <text x="580" y="38" text-anchor="middle" fill="#67e8f9" font-size="11.2" font-weight="700" letter-spacing="0.9">6 RUNTIMES (PY · JAVA · GO · RUST · NODE · RUBY) × 4 HOSTS</text>
+  <text x="580" y="78" text-anchor="middle" fill="#f8fafc" font-size="30" font-weight="800">brk-token-carry v1.3 Architecture</text>
   <text x="580" y="102" text-anchor="middle" fill="#94a3b8" font-size="13.5">Zero external dependencies · Shared Repo + Global KB · Up to 95%+ cloud-token reduction</text>
 
   <!-- Runtime Strip -->
@@ -65,7 +65,7 @@
     <circle cx="24" cy="27" r="7.5" fill="#38bdf8"/>
     <text x="41" y="32" fill="#f8fafc" font-size="15.5" font-weight="700">Gemini / Antigravity</text>
     <text x="18" y="52" fill="#94a3b8" font-size="10.8">settings.json · mcp_config.json</text>
-    <text x="18" y="67" fill="#64748b" font-size="10.5">skills/token-shield/SKILL.md</text>
+    <text x="18" y="67" fill="#64748b" font-size="10.5">skills/brk-token-carry/SKILL.md</text>
   </g>
   <g transform="translate(36, 404)">
     <rect width="218" height="78" rx="12" fill="#141e36" stroke="#a78bfa" stroke-width="1.6"/>
@@ -84,7 +84,7 @@
 
   <!-- Center Pipeline -->
   <rect x="318" y="216" width="524" height="360" rx="18" fill="url(#coreGrad)" stroke="#34d399" stroke-width="1.8" stroke-opacity="0.85"/>
-  <text x="580" y="241" text-anchor="middle" fill="#a7f3d0" font-size="12.2" font-weight="700">100% Shared State Files Across Python, Java, Go &amp; Rust</text>
+  <text x="580" y="241" text-anchor="middle" fill="#a7f3d0" font-size="12.2" font-weight="700">Shared State Across Python, Java, Go, Rust, Node.js &amp; Ruby</text>
 
   <rect x="340" y="255" width="230" height="68" rx="10" fill="#0d172c" stroke="#334155"/>
   <text x="356" y="278" fill="#38bdf8" font-size="13.2" font-weight="700">1. Ignore Gate</text>
@@ -156,5 +156,5 @@
   <path d="M 842 529 L 902 522" stroke="#fbbf24" stroke-width="2" stroke-dasharray="6,4" fill="none" marker-end="url(#arrowAmber)"/>
 
   <!-- Footer -->
-  <text x="580" y="618" text-anchor="middle" fill="#64748b" font-size="11.6">github.com/bharaniravikanth/token-shield · MIT License · Local-only telemetry · Full install guide: RUNTIMES.md</text>
+  <text x="580" y="618" text-anchor="middle" fill="#64748b" font-size="11.6">github.com/bharaniravikanth/brk-token-carry · MIT License · Local-only telemetry · Full install guide: RUNTIMES.md</text>
 </svg>

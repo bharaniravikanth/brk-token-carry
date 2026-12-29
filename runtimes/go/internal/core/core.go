@@ -38,7 +38,7 @@ var (
 	ignoreDirs = map[string]bool{
 		".git": true, ".hg": true, ".svn": true, "node_modules": true, ".venv": true, "venv": true,
 		"__pycache__": true, "dist": true, "build": true, "target": true, ".next": true, ".cache": true,
-		"renders": true, "out": true, "coverage": true, ".token-shield": true,
+		"renders": true, "out": true, "coverage": true, ".brk-token-carry": true,
 	}
 	codeExts = map[string]bool{
 		".py": true, ".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true,
@@ -48,7 +48,7 @@ var (
 )
 
 func StateDir() string {
-	if v := strings.TrimSpace(os.Getenv("TOKEN_SHIELD_HOME")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("BRK_TOKEN_CARRY_HOME")); v != "" {
 		abs, err := filepath.Abs(v)
 		if err == nil {
 			return abs
@@ -56,7 +56,7 @@ func StateDir() string {
 		return v
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".token-shield")
+	return filepath.Join(home, ".brk-token-carry")
 }
 
 func NowISO() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -81,7 +81,7 @@ func HostTag(explicit string) string {
 	if strings.TrimSpace(explicit) != "" {
 		return explicit
 	}
-	if v := strings.TrimSpace(os.Getenv("TOKEN_SHIELD_HOST")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("BRK_TOKEN_CARRY_HOST")); v != "" {
 		return v
 	}
 	return "go-cli"
@@ -189,10 +189,10 @@ func StatsSummary(asJSON bool) string {
 		return string(b)
 	}
 	if calls == 0 {
-		return "No telemetry recorded yet. Run `token-shield run -- <cmd>` or call an MCP tool."
+		return "No telemetry recorded yet. Run `brk-token-carry run -- <cmd>` or call an MCP tool."
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "token-shield Telemetry Summary (est. ~4 chars/token)\n%s\n", strings.Repeat("=", 54))
+	fmt.Fprintf(&sb, "brk-token-carry Telemetry Summary (est. ~4 chars/token)\n%s\n", strings.Repeat("=", 54))
 	fmt.Fprintf(&sb, "Total Calls : %d\nRaw Tokens  : %d\nSent Tokens : %d\nSaved Tokens: %d (%.1f%%)\n\nBy Tool:\n", calls, raw, sent, saved, pct)
 	for name, b := range byTool {
 		p := 0.0

@@ -1,11 +1,11 @@
-# token-shield
+# brk-token-carry
 
 Every AI coding assistant has the same annoying habit: you open a fresh session and it immediately burns thousands of tokens re-reading files it already saw yesterday, dumping 500-line Maven or `cargo test` logs into the prompt, and forgetting every note you spent an hour teaching it.
 
-I built `token-shield` as a tiny local tool that sits between your AI editor and your repo. It works across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro**. There are no pip packages to install, no Maven downloads, no npm modules, no Rust crates, no Go dependencies, and no Ruby gems. You can run it in **Python, Java 21, Go, Rust, Node.js, or Ruby** — and all six share the exact same files on disk.
+I built `brk-token-carry` as a tiny local tool that sits between your AI editor and your repo. It works across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro**. There are no pip packages to install, no Maven downloads, no npm modules, no Rust crates, no Go dependencies, and no Ruby gems. You can run it in **Python, Java 21, Go, Rust, Node.js, or Ruby** — and all six share the exact same files on disk.
 
 <p align="center">
-  <img src="assets/token-shield-architecture.svg" alt="token-shield Architecture Diagram" width="100%" />
+  <img src="assets/brk-token-carry-architecture.svg" alt="brk-token-carry Architecture Diagram" width="100%" />
 </p>
 
 ---
@@ -63,7 +63,7 @@ Here is the actual wire sequence when an editor connects:
 // 1. Editor -> Server (stdin)
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}
 // Server -> Editor (stdout)
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"token-shield","version":"1.3.0","runtime":"rust"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"brk-token-carry","version":"1.3.0","runtime":"rust"}}}
 
 // 2. Editor -> Server (notification — no response expected)
 {"jsonrpc":"2.0","method":"notifications/initialized"}
@@ -79,18 +79,18 @@ Because nothing is sent over a network port between your editor and the server (
 
 ### What each core mechanism actually does
 
-- **Ignore gate** (`.claudeignore`, `.geminiignore`, `.copilotignore`, `.kiroignore`): Stops editors from reading `.env*`, `node_modules/`, `target/`, `build/`, `renders/`, `.mp4`, `.glb`, `.blend`, `.wav`, and `.token-shield/`.
-- **Slice cache (`read_slice`)**: Reads only lines `start_line..end_line` (1-indexed, inclusive), prefixes each line with its line number (`42: return ok`), computes the first **12 hex chars of SHA-256** of that formatted slice, and checks `~/.token-shield/slice_cache.json` under key `<abs_path>:<start>-<end>`. If the hash matches (and `force` is false), it returns one short line:
+- **Ignore gate** (`.claudeignore`, `.geminiignore`, `.copilotignore`, `.kiroignore`): Stops editors from reading `.env*`, `node_modules/`, `target/`, `build/`, `renders/`, `.mp4`, `.glb`, `.blend`, `.wav`, and `.brk-token-carry/`.
+- **Slice cache (`read_slice`)**: Reads only lines `start_line..end_line` (1-indexed, inclusive), prefixes each line with its line number (`42: return ok`), computes the first **12 hex chars of SHA-256** of that formatted slice, and checks `~/.brk-token-carry/slice_cache.json` under key `<abs_path>:<start>-<end>`. If the hash matches (and `force` is false), it returns one short line:
   `UNCHANGED (cached sha256=a1b2c3d4e5f6) app.py:1-40 — reuse earlier context or pass force=true.`
 - **Knowledge staleness (`kb_save` / `kb_brief` / `kb_recall`)**: When you save a note with `source_files`, the tool records each file's current 12-char SHA-256 hash in `file_hashes`. Next time any runtime runs `kb_brief` or `kb_recall`, it re-hashes only those referenced files. Unchanged → `[FRESH]`. Changed or deleted → `[STALE: path/to/file]`. You only re-read what actually moved.
 - **Log compactor (`run_compact`)**:
   1. Runs the command (without a shell when passed as multiple CLI arguments so quotes aren't stripped; uses `/bin/sh -c` or `cmd.exe /c` when passed a single string from MCP).
-  2. Writes the complete raw stdout + stderr to `~/.token-shield/logs/cmd_<timestamp>.log` so nothing is ever lost.
+  2. Writes the complete raw stdout + stderr to `~/.brk-token-carry/logs/cmd_<timestamp>.log` so nothing is ever lost.
   3. Strips ANSI color escape codes (`\x1b[...m`), drops progress lines (`frame=`, `Downloading`, `Progress`, `Extracting`, `12%`) and noisy JVM/Spring reflection frames (`at java.base/`, `at jdk.internal.`, `at org.springframework.aop.`, `at org.apache.catalina.`).
   4. Collapses identical consecutive lines into `... (repeated N more time(s))`.
   5. Collects up to `max_errors` unique lines matching error/warning patterns (`error`, `exception`, `failed`, `fatal`, `panic`, `caused by:`, `traceback`, `warning`, `[ERROR]`, `not found`, etc.).
   6. Returns only `[exit=<code> | raw_log=<path>]`, the unique error lines, and the last `tail_lines` lines (hard-capped at 3,200 chars).
-- **Session bucketing (`telemetry.py`)**: Every tool call appends one JSON line to `telemetry.jsonl`. When `TOKEN_SHIELD_SESSION` is set, calls group under that exact ID. Otherwise Python/Node/Ruby default to `<host>-<YYYYMMDD>`. For older events (or Java/Go/Rust events without `session_id`), the UI groups consecutive events from the same host within a **30-minute inactivity gap** into one session.
+- **Session bucketing (`telemetry.py`)**: Every tool call appends one JSON line to `telemetry.jsonl`. When `BRK_TOKEN_CARRY_SESSION` is set, calls group under that exact ID. Otherwise Python/Node/Ruby default to `<host>-<YYYYMMDD>`. For older events (or Java/Go/Rust events without `session_id`), the UI groups consecutive events from the same host within a **30-minute inactivity gap** into one session.
 - **Token budget math**:
   - `Tokens Burnt` = sum of `sent_est_tokens` (what actually entered the model context).
   - `Tokens Saved` = sum of `max(0, raw_est_tokens - sent_est_tokens)`.
@@ -101,9 +101,9 @@ Because nothing is sent over a network port between your editor and the server (
 
 ## 3. Files it reads and writes on disk
 
-Everything lives locally in two folders: `<your-repo>/.token-shield/` (project-scoped) and `~/.token-shield/` (overridable with `TOKEN_SHIELD_HOME`).
+Everything lives locally in two folders: `<your-repo>/.brk-token-carry/` (project-scoped) and `~/.brk-token-carry/` (overridable with `BRK_TOKEN_CARRY_HOME`).
 
-### `<repo>/.token-shield/kb.json` (and `~/.token-shield/global_kb.json`)
+### `<repo>/.brk-token-carry/kb.json` (and `~/.brk-token-carry/global_kb.json`)
 ```json
 {
   "schema_version": 2,
@@ -135,19 +135,19 @@ Everything lives locally in two folders: `<your-repo>/.token-shield/` (project-s
 ```
 Notice there are no secrets in `kb.json`. You can leave it local or commit it so teammates share the same project notes across editors. `global_kb.json` uses the exact same schema (IDs prefixed `gkb_`).
 
-### `~/.token-shield/slice_cache.json`
+### `~/.brk-token-carry/slice_cache.json`
 ```json
 {
   "/abs/path/to/OrderController.java:1-60": "a1b2c3d4e5f6"
 }
 ```
 
-### `~/.token-shield/telemetry.jsonl` (append-only, one event per line)
+### `~/.brk-token-carry/telemetry.jsonl` (append-only, one event per line)
 ```json
 {"ts":"2026-12-29T07:35:45Z","session_id":"claude-orders-s1","host":"claude","tool":"repo_map","route":"local","raw_chars":48060,"sent_chars":1320,"raw_est_tokens":12015,"sent_est_tokens":330,"saved_est_tokens":11685,"note":"orders-service"}
 ```
 
-### `~/.token-shield/ui_budget.json`
+### `~/.brk-token-carry/ui_budget.json`
 ```json
 {
   "default": 200000,
@@ -155,7 +155,7 @@ Notice there are no secrets in `kb.json`. You can leave it local or commit it so
 }
 ```
 
-### `~/.token-shield/logs/cmd_*.log`
+### `~/.brk-token-carry/logs/cmd_*.log`
 Unfiltered combined stdout/stderr of every `run_compact` call, kept so you can inspect the full trace when a 20-line summary isn't enough.
 
 ---
@@ -165,7 +165,7 @@ Unfiltered combined stdout/stderr of every `run_compact` call, kept so you can i
 Tested on an Apple M3 Pro (18 GB RAM, macOS):
 
 <p align="center">
-  <img src="assets/token-reduction-comparison.svg" alt="Measured Token Reduction Comparison" width="100%" />
+  <img src="assets/brk-token-carry-comparison.svg" alt="Measured Token Reduction Comparison" width="100%" />
 </p>
 
 | Operation | Raw est. tokens | Returned est. tokens | Cut |
@@ -180,13 +180,13 @@ A plain warning on "95% reduction": no middleware shrinks a one-line question or
 
 ## 5. Low-level guide for each runtime
 
-All six runtimes implement the **same 10 core MCP tools** and the **same on-disk schemas**. Three of them (Python, Node.js, Ruby) also expose `session_metrics`, and Python serves the live Comfy-style `token-shield ui` web dashboard (which reads sessions logged by *all six* runtimes).
+All six runtimes implement the **same 10 core MCP tools** and the **same on-disk schemas**. Three of them (Python, Node.js, Ruby) also expose `session_metrics`, and Python serves the live Comfy-style `brk-token-carry ui` web dashboard (which reads sessions logged by *all six* runtimes).
 
 | Runtime | Warm startup | Full MCP session* | Tools | Artifact | HTTPS worker | External deps |
 | --- | ---: | ---: | ---: | --- | --- | --- |
-| **Rust 1.78+** | 2.5 ms | 4.9 ms | 10 core | `bin/token-shield` (868 KB) | `TcpStream` (HTTP) / `curl` (HTTPS) | zero crates |
-| **Go 1.22+** | 4.8 ms | 16.1 ms | 10 core | `bin/token-shield` (9.6 MB) | stdlib `net/http` + TLS | zero modules |
-| **Java 21+** | 28.1 ms | 126.4 ms | 10 core | `token-shield.jar` (42 KB) | stdlib `HttpClient` + TLS | zero jars |
+| **Rust 1.78+** | 2.5 ms | 4.9 ms | 10 core | `bin/brk-token-carry` (868 KB) | `TcpStream` (HTTP) / `curl` (HTTPS) | zero crates |
+| **Go 1.22+** | 4.8 ms | 16.1 ms | 10 core | `bin/brk-token-carry` (9.6 MB) | stdlib `net/http` + TLS | zero modules |
+| **Java 21+** | 28.1 ms | 126.4 ms | 10 core | `brk-token-carry.jar` (42 KB) | stdlib `HttpClient` + TLS | zero jars |
 | **Python 3.10+** | 61.1 ms | 68.7 ms | 11 (+ UI) | editable install | stdlib `urllib` + TLS | zero pip pkgs |
 | **Node.js 18+** | 62.0 ms | 93.2 ms | 11 (+ metrics) | single `.mjs` file | stdlib `node:https` | zero npm pkgs |
 | **Ruby 2.6+** | 66.8 ms | 105.3 ms | 11 (+ metrics) | single `.rb` file | stdlib `net/http` + TLS | zero gems |
@@ -199,7 +199,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 
 ### Python 3.10+
 
-- **Files:** `src/token_shield/` — `cli.py`, `mcp_server.py`, `repo_map.py`, `slice_cache.py`, `compactor.py`, `knowledge_store.py`, `local_worker.py`, `telemetry.py`, `dashboard.py`, `adapters.py`.
+- **Files:** `src/brk_token_carry/` — `cli.py`, `mcp_server.py`, `repo_map.py`, `slice_cache.py`, `compactor.py`, `knowledge_store.py`, `local_worker.py`, `telemetry.py`, `dashboard.py`, `adapters.py`.
 - **How it's built internally:** Uses Python's real `ast.parse()` for `.py` files (so nested methods inside classes come out grouped like `class Greeter (hello)`), regex tables for 23+ other extensions, `hashlib.sha256`, `subprocess.run`, `urllib.request`, and `http.server.ThreadingHTTPServer` for the Comfy UI.
 - **Install & test:**
   ```bash
@@ -208,47 +208,47 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   ```
 - **Direct usage:**
   ```bash
-  token-shield map . --max-files 60
-  token-shield slice src/token_shield/compactor.py 1 80
-  token-shield run --host claude -- pytest -q
-  token-shield kb save test-cmd "Run python3 -m unittest discover -s tests -v" --kind command --scope repo
-  token-shield kb brief --scope both
-  token-shield kb export --scope both
-  token-shield local "Summarize the error in 2 bullets" --file app.log --backend ollama
-  token-shield ui --port 8765 --budget 200000
-  token-shield stats
+  brk-token-carry map . --max-files 60
+  brk-token-carry slice src/brk_token_carry/compactor.py 1 80
+  brk-token-carry run --host claude -- pytest -q
+  brk-token-carry kb save test-cmd "Run python3 -m unittest discover -s tests -v" --kind command --scope repo
+  brk-token-carry kb brief --scope both
+  brk-token-carry kb export --scope both
+  brk-token-carry local "Summarize the error in 2 bullets" --file app.log --backend ollama
+  brk-token-carry ui --port 8765 --budget 200000
+  brk-token-carry stats
   ```
 - **Python-only helpers:** `init`, `install-global`, `kb bootstrap`, `handoff`, and `ui`.
 - **MCP entry:**
   ```json
-  { "command": "python3", "args": ["-m", "token_shield.mcp_server"], "env": { "PYTHONPATH": "/ABS/PATH/TO/token-shield/src", "TOKEN_SHIELD_HOST": "claude" } }
+  { "command": "python3", "args": ["-m", "brk_token_carry.mcp_server"], "env": { "PYTHONPATH": "/ABS/PATH/TO/brk-token-carry/src", "BRK_TOKEN_CARRY_HOST": "claude" } }
   ```
 
 ---
 
 ### Java 21+
 
-- **Files:** `runtimes/java/src/tokenshield/`
+- **Files:** `runtimes/java/src/brktokencarry/`
   - `Json.java` — tiny zero-dependency RFC 8259 parser/pretty-printer (Java's stdlib doesn't ship JSON).
   - `Core.java` — `repo_map` (with dedicated Spring annotation regexes like `@RestController`, `@GetMapping`, `@Service`), `read_slice` (`MessageDigest`), `run_compact` (`ProcessBuilder` + JDK/Spring reflection frame filter), `telemetry.jsonl`.
   - `KnowledgeStore.java` — schema v2 reader/writer for `kb.json` and `global_kb.json`.
   - `LocalWorker.java` — built-in `java.net.http.HttpClient` with TLS.
   - `McpServer.java` — stdio JSON-RPC 2.0 loop.
-  - `TokenShield.java` — CLI dispatcher.
+  - `BrkTokenCarry.java` — CLI dispatcher.
 - **Build (no Maven or Gradle needed):**
   ```bash
   ./runtimes/java/build.sh
-  # Outputs runtimes/java/build/token-shield.jar (42 KB)
+  # Outputs runtimes/java/build/brk-token-carry.jar (42 KB)
   ```
   On Windows PowerShell:
   ```powershell
   mkdir runtimes\java\build\classes -Force
-  javac --release 21 -d runtimes\java\build\classes runtimes\java\src\tokenshield\*.java
-  jar --create --file runtimes\java\build\token-shield.jar --main-class tokenshield.TokenShield -C runtimes\java\build\classes .
+  javac --release 21 -d runtimes\java\build\classes runtimes\java\src\brktokencarry\*.java
+  jar --create --file runtimes\java\build\brk-token-carry.jar --main-class brktokencarry.BrkTokenCarry -C runtimes\java\build\classes .
   ```
 - **Direct usage:**
   ```bash
-  JAVA_JAR=runtimes/java/build/token-shield.jar
+  JAVA_JAR=runtimes/java/build/brk-token-carry.jar
   java -jar "$JAVA_JAR" version
   java -jar "$JAVA_JAR" map /path/to/spring-app
   java -jar "$JAVA_JAR" slice src/main/java/OrderController.java 1 60
@@ -260,7 +260,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 - **Note on Homebrew OpenJDK on macOS:** `openjdk@21` is keg-only, so add `export PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH"` to `~/.zshrc` (or pass `/opt/homebrew/opt/openjdk@21/bin/java` directly in MCP JSON).
 - **MCP entry:**
   ```json
-  { "command": "/opt/homebrew/opt/openjdk@21/bin/java", "args": ["-jar", "/ABS/PATH/TO/token-shield/runtimes/java/build/token-shield.jar", "mcp"], "env": { "TOKEN_SHIELD_HOST": "kiro" } }
+  { "command": "/opt/homebrew/opt/openjdk@21/bin/java", "args": ["-jar", "/ABS/PATH/TO/brk-token-carry/runtimes/java/build/brk-token-carry.jar", "mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "kiro" } }
   ```
 
 ---
@@ -268,23 +268,23 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 ### Go 1.22+
 
 - **Files:** `runtimes/go/` (`go.mod` has zero `require` lines)
-  - `cmd/token-shield/main.go` — stdio MCP server + CLI flag parser.
+  - `cmd/brk-token-carry/main.go` — stdio MCP server + CLI flag parser.
   - `internal/core/core.go` — `repo_map`, `read_slice` (`crypto/sha256`), `run_compact` (`os/exec`), `telemetry.jsonl`.
   - `internal/core/kb.go` — schema v2 `kb.json` and `global_kb.json`.
   - `internal/core/worker.go` — `net/http` + `crypto/tls` worker router.
 - **Build:**
   ```bash
   ./runtimes/go/build.sh
-  # Outputs runtimes/go/bin/token-shield (~9.6 MB static binary)
+  # Outputs runtimes/go/bin/brk-token-carry (~9.6 MB static binary)
   ```
   Cross-compile for another OS if you want:
   ```bash
   cd runtimes/go
-  GOOS=linux GOARCH=amd64 go build -o bin/token-shield-linux ./cmd/token-shield
+  GOOS=linux GOARCH=amd64 go build -o bin/brk-token-carry-linux ./cmd/brk-token-carry
   ```
 - **Direct usage:**
   ```bash
-  GO_BIN=runtimes/go/bin/token-shield
+  GO_BIN=runtimes/go/bin/brk-token-carry
   "$GO_BIN" map /path/to/go-service
   "$GO_BIN" run -- go test ./...
   "$GO_BIN" slice internal/server.go 1 80
@@ -295,7 +295,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 - **Why pick Go:** Copy one self-contained binary onto a clean server or container — nothing else needs to be installed on that machine.
 - **MCP entry:**
   ```json
-  { "command": "/ABS/PATH/TO/token-shield/runtimes/go/bin/token-shield", "args": ["mcp"], "env": { "TOKEN_SHIELD_HOST": "claude" } }
+  { "command": "/ABS/PATH/TO/brk-token-carry/runtimes/go/bin/brk-token-carry", "args": ["mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "claude" } }
   ```
 
 ---
@@ -313,11 +313,11 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   ```bash
   ./runtimes/rust/build.sh
   # Uses `cargo build --release` (or falls back to `rustc --edition=2021 -O`)
-  # Outputs runtimes/rust/bin/token-shield (~868 KB native binary)
+  # Outputs runtimes/rust/bin/brk-token-carry (~868 KB native binary)
   ```
 - **Direct usage:**
   ```bash
-  RS_BIN=runtimes/rust/bin/token-shield
+  RS_BIN=runtimes/rust/bin/brk-token-carry
   "$RS_BIN" map /path/to/rust-crate
   "$RS_BIN" run -- cargo test
   "$RS_BIN" slice src/lib.rs 1 100
@@ -328,49 +328,49 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 - **Why pick Rust:** Smallest binary (868 KB) and fastest measured startup (~2.5 ms warm, ~4.9 ms full MCP session).
 - **MCP entry:**
   ```json
-  { "command": "/ABS/PATH/TO/token-shield/runtimes/rust/bin/token-shield", "args": ["mcp"], "env": { "TOKEN_SHIELD_HOST": "copilot" } }
+  { "command": "/ABS/PATH/TO/brk-token-carry/runtimes/rust/bin/brk-token-carry", "args": ["mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "copilot" } }
   ```
 
 ---
 
 ### Node.js 18+
 
-- **File:** `runtimes/node/token-shield.mjs` — single ES module, zero `npm install`, zero build step. Uses `node:fs`, `node:crypto`, `node:child_process`, `node:http`, `node:https`, and `node:readline`.
+- **File:** `runtimes/node/brk-token-carry.mjs` — single ES module, zero `npm install`, zero build step. Uses `node:fs`, `node:crypto`, `node:child_process`, `node:http`, `node:https`, and `node:readline`.
 - **Includes:** All 10 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
 - **Direct usage:**
   ```bash
-  node runtimes/node/token-shield.mjs version
-  node runtimes/node/token-shield.mjs map .
-  node runtimes/node/token-shield.mjs run -- npm test
-  node runtimes/node/token-shield.mjs slice src/index.ts 1 80
-  node runtimes/node/token-shield.mjs kb save auth-note "JWT middleware runs before routes" --files src/auth.ts
-  node runtimes/node/token-shield.mjs metrics --budget 128000
-  node runtimes/node/token-shield.mjs stats
+  node runtimes/node/brk-token-carry.mjs version
+  node runtimes/node/brk-token-carry.mjs map .
+  node runtimes/node/brk-token-carry.mjs run -- npm test
+  node runtimes/node/brk-token-carry.mjs slice src/index.ts 1 80
+  node runtimes/node/brk-token-carry.mjs kb save auth-note "JWT middleware runs before routes" --files src/auth.ts
+  node runtimes/node/brk-token-carry.mjs metrics --budget 128000
+  node runtimes/node/brk-token-carry.mjs stats
   ```
 - **MCP entry:**
   ```json
-  { "command": "node", "args": ["/ABS/PATH/TO/token-shield/runtimes/node/token-shield.mjs", "mcp"], "env": { "TOKEN_SHIELD_HOST": "copilot" } }
+  { "command": "node", "args": ["/ABS/PATH/TO/brk-token-carry/runtimes/node/brk-token-carry.mjs", "mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "copilot" } }
   ```
 
 ---
 
 ### Ruby 2.6+
 
-- **File:** `runtimes/ruby/token_shield.rb` — single file, zero gems, written specifically to stay compatible with stock macOS Ruby 2.6 (`require "json"`, `"digest"`, `"net/http"`, `"open3"`, `"pathname"`, `"time"`).
+- **File:** `runtimes/ruby/brk_token_carry.rb` — single file, zero gems, written specifically to stay compatible with stock macOS Ruby 2.6 (`require "json"`, `"digest"`, `"net/http"`, `"open3"`, `"pathname"`, `"time"`).
 - **Includes:** All 10 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
 - **Direct usage:**
   ```bash
-  ruby runtimes/ruby/token_shield.rb version
-  ruby runtimes/ruby/token_shield.rb map .
-  ruby runtimes/ruby/token_shield.rb run -- bundle exec rspec
-  ruby runtimes/ruby/token_shield.rb slice app/models/order.rb 1 80
-  ruby runtimes/ruby/token_shield.rb kb brief --scope both
-  ruby runtimes/ruby/token_shield.rb metrics --budget 200000
-  ruby runtimes/ruby/token_shield.rb stats
+  ruby runtimes/ruby/brk_token_carry.rb version
+  ruby runtimes/ruby/brk_token_carry.rb map .
+  ruby runtimes/ruby/brk_token_carry.rb run -- bundle exec rspec
+  ruby runtimes/ruby/brk_token_carry.rb slice app/models/order.rb 1 80
+  ruby runtimes/ruby/brk_token_carry.rb kb brief --scope both
+  ruby runtimes/ruby/brk_token_carry.rb metrics --budget 200000
+  ruby runtimes/ruby/brk_token_carry.rb stats
   ```
 - **MCP entry:**
   ```json
-  { "command": "ruby", "args": ["/ABS/PATH/TO/token-shield/runtimes/ruby/token_shield.rb", "mcp"], "env": { "TOKEN_SHIELD_HOST": "claude" } }
+  { "command": "ruby", "args": ["/ABS/PATH/TO/brk-token-carry/runtimes/ruby/brk_token_carry.rb", "mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "claude" } }
   ```
 
 ---
@@ -396,7 +396,7 @@ To avoid shipping Tree-sitter native bindings, `repo_map` uses Python's real `as
 | **Terraform** | `.tf` | `resource "type" "name"`, `data`, `module`, `variable`, `output` |
 | **C / C++** | `.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hpp` | `class`, `struct`, `enum`, top-level function definitions |
 
-Skipped directories: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `target`, `.next`, `.cache`, `renders`, `out`, `coverage`, `vendor`, `Pods`, `.dart_tool`, `.terraform`, `.token-shield`, and dot-directories. Default caps: `max_files=80`, `max_symbols_per_file=20`.
+Skipped directories: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `target`, `.next`, `.cache`, `renders`, `out`, `coverage`, `vendor`, `Pods`, `.dart_tool`, `.terraform`, `.brk-token-carry`, and dot-directories. Default caps: `max_files=80`, `max_symbols_per_file=20`.
 
 **Honest limitation:** Regex extraction is line-based. Multi-line signatures split awkwardly across lines or heavily nested macros can be missed. If you need 100% grammar fidelity on a tricky file, use `read_slice` on just that line range after `repo_map` points you there.
 
@@ -407,20 +407,20 @@ Skipped directories: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `di
 ## 7. Setting up Claude Code, Gemini, Copilot, and Kiro
 
 ### Automated setup (recommended)
-Always preview first with `--dry-run`. Existing JSON/Markdown files get backed up to `<file>.token-shield.bak` and existing MCP servers are preserved.
+Always preview first with `--dry-run`. Existing JSON/Markdown files get backed up to `<file>.brk-token-carry.bak` and existing MCP servers are preserved.
 
 ```bash
 # Global (applies to every repo on your machine)
-token-shield install-global --hosts all --runtime rust --dry-run
-token-shield install-global --hosts all --runtime rust    # python | java | go | rust | node | ruby
+brk-token-carry install-global --hosts all --runtime rust --dry-run
+brk-token-carry install-global --hosts all --runtime rust    # python | java | go | rust | node | ruby
 
 # Mix runtimes per editor if you want
-token-shield install-global --hosts kiro --runtime java
-token-shield install-global --hosts claude --runtime go
-token-shield install-global --hosts copilot --runtime node
+brk-token-carry install-global --hosts kiro --runtime java
+brk-token-carry install-global --hosts claude --runtime go
+brk-token-carry install-global --hosts copilot --runtime node
 
 # Or keep configs strictly inside one repository
-token-shield init /path/to/repo --hosts all --runtime python
+brk-token-carry init /path/to/repo --hosts all --runtime python
 ```
 
 ### Exact config paths & top-level JSON keys
@@ -429,51 +429,51 @@ token-shield init /path/to/repo --hosts all --runtime python
 | --- | --- | --- | --- | --- |
 | **Claude Code** | `~/.claude.json` | `.mcp.json` | `mcpServers` | `~/.claude/CLAUDE.md` (managed block), `.claudeignore` |
 | **Gemini CLI** | `~/.gemini/settings.json` | `.gemini/settings.json` | `mcpServers` | `~/.gemini/GEMINI.md`, `.geminiignore` |
-| **Antigravity** | `~/.gemini/config/mcp_config.json` | `.agents/mcp.gemini.example.json` | `mcpServers` | `~/.gemini/config/skills/token-shield/SKILL.md` |
+| **Antigravity** | `~/.gemini/config/mcp_config.json` | `.agents/mcp.gemini.example.json` | `mcpServers` | `~/.gemini/config/skills/brk-token-carry/SKILL.md` |
 | **GitHub Copilot (VS Code)** | `~/Library/Application Support/Code/User/mcp.json` *(macOS)* · `~/.config/Code/User/mcp.json` *(Linux)* · `%APPDATA%\Code\User\mcp.json` *(Win)* | `.vscode/mcp.json` | `servers` *(+ `"type":"stdio"`)* | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` (`applyTo`), `.copilotignore` |
-| **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` *(+ `disabled`, `autoApprove`)* | `~/.kiro/steering/token-shield.md`, `~/.kiro/settings/kiroignore`, `~/.kiro/hooks/token-shield.json` |
+| **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` *(+ `disabled`, `autoApprove`)* | `~/.kiro/steering/brk-token-carry.md`, `~/.kiro/settings/kiroignore`, `~/.kiro/hooks/brk-token-carry.json` |
 
 ---
 
 ## 8. Using the skill in a real coding session
 
-The agent-readable workflow file is at **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**. Here is what a normal session looks like in practice:
+The agent-readable workflow file is at **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**. Here is what a normal session looks like in practice:
 
 1. **First turn:** Ask the agent to call `kb_brief(scope="both")`. It pulls back 10–20 short lines covering repo architecture, test commands, traps, and your global rules. If an entry says `[FRESH]`, don't open the file. If it says `[STALE: src/auth.py]`, only inspect `src/auth.py`.
 2. **Exploring a new folder:** Call `repo_map("src")` instead of opening 15 files. Pick the one file and line range that actually matters.
 3. **Reading code:** Call `read_slice("src/auth.py", 40, 120)`. If you ask again before editing it, you get `UNCHANGED` (~24 tokens instead of hundreds).
-4. **Running builds/tests:** Run `run_compact("mvn test -Dtest=OrderServiceTest")` or `run_compact("cargo test")`. Full output is saved under `~/.token-shield/logs/`; only exit code, errors, and the tail come back.
+4. **Running builds/tests:** Run `run_compact("mvn test -Dtest=OrderServiceTest")` or `run_compact("cargo test")`. Full output is saved under `~/.brk-token-carry/logs/`; only exit code, errors, and the tail come back.
 5. **Small tedious chores:** Call `local_worker(task="Write a short commit message", file_path="diff.txt")` — hits local Ollama first (zero cloud tokens).
 6. **End of a tricky discovery:** Call `kb_save(key="jwt-refresh", summary="refresh() rotates cookies on 401; must run before CSRF check", source_files=["src/auth.py"], tokens_burnt=9000, scope="repo")`. Tomorrow's session in *any* editor skips those 9,000 tokens.
-7. **Browser chat with no MCP:** Run `token-shield kb export --scope both` and paste the Markdown card once.
-8. **Long thread getting expensive:** Run `token-shield handoff`, fill in the ≤40-line `HANDOFF.md`, and start a fresh chat with only that file.
+7. **Browser chat with no MCP:** Run `brk-token-carry kb export --scope both` and paste the Markdown card once.
+8. **Long thread getting expensive:** Run `brk-token-carry handoff`, fill in the ≤40-line `HANDOFF.md`, and start a fresh chat with only that file.
 
 ---
 
 ## 9. Using the Comfy-style Token Board UI
 
-`src/token_shield/dashboard.py` runs a zero-dependency local web server (`http.server.ThreadingHTTPServer`) with a single self-contained HTML page — no CDN fonts, no JS bundles, works offline.
+`src/brk_token_carry/dashboard.py` runs a zero-dependency local web server (`http.server.ThreadingHTTPServer`) with a single self-contained HTML page — no CDN fonts, no JS bundles, works offline.
 
 ```bash
 # Live board (polls /api/dashboard every 3s)
-token-shield ui --port 8765 --budget 200000
+brk-token-carry ui --port 8765 --budget 200000
 
 # Standalone offline HTML snapshot (zero server required)
-token-shield ui --export token-board.html
+brk-token-carry ui --export token-board.html
 ```
 
 It displays four connected nodes on a soft charcoal dotted canvas:
-- **01 · Tokens Available** — `budget − burnt` with `% left` and presets (`Claude / Kiro 200K`, `Copilot 128K`, `Gemini 1M`, or any custom number persisted in `~/.token-shield/ui_budget.json`).
+- **01 · Tokens Available** — `budget − burnt` with `% left` and presets (`Claude / Kiro 200K`, `Copilot 128K`, `Gemini 1M`, or any custom number persisted in `~/.brk-token-carry/ui_budget.json`).
 - **02 · Tokens Burnt** — total tokens sent into context for the selected session.
 - **03 · Tokens Saved** — estimated tokens avoided vs raw input size.
 - **04 · Persistent KB** — repo + global note counts and `[FRESH]` / `[STALE]` health.
 
 Below the flow row you get **Savings by Tool** bars, **Hosts & Runtimes** pills, and the **Session Activity** table. Click any session chip (or use the dropdown) to zoom into one session. If your log is empty, click **Preview** to look at sample layout data (clearly tagged `PREVIEW DATA`; nothing is written to disk).
 
-Local HTTP endpoints served by `token-shield ui`:
+Local HTTP endpoints served by `brk-token-carry ui`:
 - `GET /` — the dashboard HTML.
 - `GET /api/dashboard?session=<id|all>&budget=<int>` — live JSON snapshot.
-- `POST /api/budget` with `{"budget": 200000}` — saves the default budget to `~/.token-shield/ui_budget.json`.
+- `POST /api/budget` with `{"budget": 200000}` — saves the default budget to `~/.brk-token-carry/ui_budget.json`.
 
 Inside chat (Python, Node.js, or Ruby MCP), call `session_metrics(budget=200000, session_id="all")` to get the same Available / Burnt / Saved readout without leaving your editor.
 
@@ -484,11 +484,11 @@ Inside chat (Python, Node.js, or Ruby MCP), call `session_metrics(budget=200000,
 When `backend="auto"`, every runtime tries these in order and falls through on connection errors or missing env vars:
 
 1. **`ollama`** → `POST $OLLAMA_HOST/api/generate` (default `http://127.0.0.1:11434`, model `qwen2.5:7b`). Zero cloud tokens.
-2. **`openai_compat`** → `POST $TOKEN_SHIELD_OPENAI_URL/chat/completions` with optional `Authorization: Bearer $TOKEN_SHIELD_OPENAI_API_KEY`. Works with LM Studio, llama.cpp, vLLM, OpenRouter, Groq, DeepSeek, OpenAI, and Azure AI Foundry.
+2. **`openai_compat`** → `POST $BRK_TOKEN_CARRY_OPENAI_URL/chat/completions` with optional `Authorization: Bearer $BRK_TOKEN_CARRY_OPENAI_API_KEY`. Works with LM Studio, llama.cpp, vLLM, OpenRouter, Groq, DeepSeek, OpenAI, and Azure AI Foundry.
 3. **`anthropic`** → `POST https://api.anthropic.com/v1/messages` (`x-api-key`, `anthropic-version: 2023-06-01`, default `claude-haiku-5-5`).
 4. **`gemini`** → `POST https://generativelanguage.googleapis.com/v1/interactions` (`x-goog-api-key`, default `gemini-helium`).
 
-*Note for GitHub Copilot users:* GitHub retired `models.github.ai` on July 30, 2026. Connect Copilot to `token-shield` via MCP and point `local_worker` at Ollama, Azure AI Foundry (`openai_compat`), Anthropic, or Gemini.
+*Note for GitHub Copilot users:* GitHub retired `models.github.ai` on July 30, 2026. Connect Copilot to `brk-token-carry` via MCP and point `local_worker` at Ollama, Azure AI Foundry (`openai_compat`), Anthropic, or Gemini.
 
 Inputs over 40,000 characters are trimmed before sending to the worker model.
 
@@ -498,17 +498,17 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 
 | MCP tool | Arguments (defaults) | CLI equivalent |
 | --- | --- | --- |
-| `kb_brief` | `root="."`, `scope="both"`, `max_chars=1800` | `token-shield kb brief [--root .] [--scope both]` |
-| `kb_save` | `key`*, `summary`*, `topic="general"`, `kind="fact"`, `scope="repo"`, `source_files=[]`, `tokens_burnt=0`, `root="."` | `token-shield kb save <key> "<sum>" [--scope repo\|global] [--files a,b]` |
-| `kb_recall` | `query=""`, `topic=""`, `kind=""`, `scope="both"`, `max_items=12`, `root="."` | `token-shield kb recall [query] [--topic T] [--kind K]` |
-| `kb_export` | `root="."`, `scope="both"`, `max_chars=2400` | `token-shield kb export [--scope both]` |
-| `kb_delete` | `key_or_id`*, `scope="repo"`, `root="."` | `token-shield kb delete <key_or_id> [--scope repo\|global\|both]` |
-| `run_compact` | `command`*, `cwd`, `max_errors=20`, `tail_lines=20` | `token-shield run [--cwd D] -- <cmd...>` |
-| `repo_map` | `root="."`, `max_files=80` | `token-shield map [dir] [--max-files 80]` |
-| `read_slice` | `path`*, `start_line=1`, `end_line=120`, `force=false` | `token-shield slice <file> [start] [end] [--force]` |
-| `local_worker` | `task`*, `text`, `file_path`, `backend="auto"` | `token-shield local "<task>" [--text T \| --file P \| --stdin] [--backend B]` |
-| `session_metrics` *(Py/Node/Ruby)* | `root="."`, `session_id="all"`, `budget=200000` | `metrics` *(Node/Ruby)* or `token-shield ui` *(Python)* |
-| `get_stats` | *(none)* | `token-shield stats [--json]` |
+| `kb_brief` | `root="."`, `scope="both"`, `max_chars=1800` | `brk-token-carry kb brief [--root .] [--scope both]` |
+| `kb_save` | `key`*, `summary`*, `topic="general"`, `kind="fact"`, `scope="repo"`, `source_files=[]`, `tokens_burnt=0`, `root="."` | `brk-token-carry kb save <key> "<sum>" [--scope repo\|global] [--files a,b]` |
+| `kb_recall` | `query=""`, `topic=""`, `kind=""`, `scope="both"`, `max_items=12`, `root="."` | `brk-token-carry kb recall [query] [--topic T] [--kind K]` |
+| `kb_export` | `root="."`, `scope="both"`, `max_chars=2400` | `brk-token-carry kb export [--scope both]` |
+| `kb_delete` | `key_or_id`*, `scope="repo"`, `root="."` | `brk-token-carry kb delete <key_or_id> [--scope repo\|global\|both]` |
+| `run_compact` | `command`*, `cwd`, `max_errors=20`, `tail_lines=20` | `brk-token-carry run [--cwd D] -- <cmd...>` |
+| `repo_map` | `root="."`, `max_files=80` | `brk-token-carry map [dir] [--max-files 80]` |
+| `read_slice` | `path`*, `start_line=1`, `end_line=120`, `force=false` | `brk-token-carry slice <file> [start] [end] [--force]` |
+| `local_worker` | `task`*, `text`, `file_path`, `backend="auto"` | `brk-token-carry local "<task>" [--text T \| --file P \| --stdin] [--backend B]` |
+| `session_metrics` *(Py/Node/Ruby)* | `root="."`, `session_id="all"`, `budget=200000` | `metrics` *(Node/Ruby)* or `brk-token-carry ui` *(Python)* |
+| `get_stats` | *(none)* | `brk-token-carry stats [--json]` |
 
 *\*required parameter.* Extra Python-only CLI commands: `init`, `install-global`, `kb bootstrap`, `handoff`, `ui`.
 
@@ -518,31 +518,31 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `TOKEN_SHIELD_HOME` | `~/.token-shield` | Folder for `global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, `ui_budget.json`, and `logs/` |
-| `TOKEN_SHIELD_HOST` | `cli` *(or `<rt>-cli`)* | Host tag written into telemetry |
-| `TOKEN_SHIELD_SESSION` | `<host>-<YYYYMMDD>` | Optional explicit session ID to group calls in the Token Board UI |
+| `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, `ui_budget.json`, and `logs/` |
+| `BRK_TOKEN_CARRY_HOST` | `cli` *(or `<rt>-cli`)* | Host tag written into telemetry |
+| `BRK_TOKEN_CARRY_SESSION` | `<host>-<YYYYMMDD>` | Optional explicit session ID to group calls in the Token Board UI |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |
-| `TOKEN_SHIELD_OLLAMA_MODEL` | `qwen2.5:7b` | Ollama model name |
-| `TOKEN_SHIELD_OPENAI_URL` | *(unset)* | Base URL for any OpenAI-compatible `/chat/completions` endpoint |
-| `TOKEN_SHIELD_OPENAI_MODEL` | *(unset)* | Model ID for `openai_compat` |
-| `TOKEN_SHIELD_OPENAI_API_KEY` | *(unset)* | Optional bearer key for remote OpenAI-compatible APIs |
+| `BRK_TOKEN_CARRY_OLLAMA_MODEL` | `qwen2.5:7b` | Ollama model name |
+| `BRK_TOKEN_CARRY_OPENAI_URL` | *(unset)* | Base URL for any OpenAI-compatible `/chat/completions` endpoint |
+| `BRK_TOKEN_CARRY_OPENAI_MODEL` | *(unset)* | Model ID for `openai_compat` |
+| `BRK_TOKEN_CARRY_OPENAI_API_KEY` | *(unset)* | Optional bearer key for remote OpenAI-compatible APIs |
 | `ANTHROPIC_API_KEY` | *(unset)* | Key for `anthropic` backend |
-| `TOKEN_SHIELD_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic model ID |
+| `BRK_TOKEN_CARRY_ANTHROPIC_MODEL` | `claude-haiku-5-5` | Anthropic model ID |
 | `GEMINI_API_KEY` | *(unset)* | Key for `gemini` backend |
-| `TOKEN_SHIELD_GEMINI_MODEL` | `gemini-helium` | Gemini model on Interactions API `v1` |
+| `BRK_TOKEN_CARRY_GEMINI_MODEL` | `gemini-helium` | Gemini model on Interactions API `v1` |
 
 ---
 
 ## 13. Common gotchas & privacy
 
-- **Undo a global install:** Every modified file gets a `<file>.token-shield.bak` sibling. Move it back to revert.
+- **Undo a global install:** Every modified file gets a `<file>.brk-token-carry.bak` sibling. Move it back to revert.
 - **Invalid JSON error during `install-global`:** Strict JSON is required — strip comments or trailing commas in existing `mcp.json` files first.
 - **Homebrew `node` crashes with `libllhttp` mismatch after installing `rust`:** Run `brew upgrade node` so Node relinks against the new `llhttp`.
 - **Rust HTTPS fails:** Make sure `curl` is on `PATH` (only needed for `https://` fallback APIs; local Ollama doesn't need it).
 - **`UNCHANGED` when you actually want the code again:** Pass `force=true` (MCP) or `--force` (CLI).
-- **Reset local state:** Delete `~/.token-shield/telemetry.jsonl`, `slice_cache.json`, or `global_kb.json`.
+- **Reset local state:** Delete `~/.brk-token-carry/telemetry.jsonl`, `slice_cache.json`, or `global_kb.json`.
 - **Privacy:** Everything stays on your machine. No phone-home analytics, no background uploads. Cloud APIs are only called if you explicitly configure keys and hit a `local_worker` fallback route.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Further reading: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**.
+MIT — see [LICENSE](LICENSE). Further reading: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**.

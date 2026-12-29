@@ -1,8 +1,8 @@
 [package]
-name = "token-shield"
+name = "brk-token-carry"
 version = "1.2.0"
 edition = "2021"
-description = "Zero-dependency Rust MCP server and CLI for token-shield."
+description = "Zero-dependency Rust MCP server and CLI for brk-token-carry."
 license = "MIT"
 
 [dependencies]

@@ -29,7 +29,7 @@ DEFAULT_IGNORES = {
     "Pods",
     ".dart_tool",
     ".terraform",
-    ".token-shield",
+    ".brk-token-carry",
 }
 CODE_EXTS = {
     ".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",

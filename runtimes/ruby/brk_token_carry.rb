@@ -1,5 +1,5 @@
 #!/usr/bin/env ruby
-# Zero-gem Ruby 2.6+ MCP server & CLI for token-shield (shares all files with Python/Java/Go/Rust/Node).
+# Zero-gem Ruby 2.6+ MCP server & CLI for brk-token-carry (shares all files with Python/Java/Go/Rust/Node).
 require "digest"
 require "fileutils"
 require "json"
@@ -10,7 +10,7 @@ require "time"
 require "uri"
 
 VERSION = "1.3.0"
-IGNORE_DIRS = %w[.git .hg .svn node_modules .venv venv __pycache__ dist build target .next .cache renders out coverage vendor Pods .dart_tool .terraform .token-shield].freeze
+IGNORE_DIRS = %w[.git .hg .svn node_modules .venv venv __pycache__ dist build target .next .cache renders out coverage vendor Pods .dart_tool .terraform .brk-token-carry].freeze
 CODE_EXTS = %w[.py .ts .tsx .mts .cts .js .jsx .mjs .cjs .java .kt .scala .go .rs .c .cc .cpp .cxx .h .hpp .cs .rb .php .swift .dart .ex .exs .lua .sh .bash .zsh .sql .tf .vue .svelte].freeze
 SKIP_NAMES = %w[if for while switch catch return new try else end].freeze
 KIND_ORDER = { "arch" => 0, "command" => 1, "gotcha" => 2, "fact" => 3 }.freeze
@@ -46,8 +46,8 @@ EXT_FAM = {
 }.freeze
 
 def state_dir
-  env = ENV["TOKEN_SHIELD_HOME"].to_s.strip
-  env.empty? ? File.join(Dir.home, ".token-shield") : File.expand_path(env)
+  env = ENV["BRK_TOKEN_CARRY_HOME"].to_s.strip
+  env.empty? ? File.join(Dir.home, ".brk-token-carry") : File.expand_path(env)
 end
 
 def now_iso
@@ -65,12 +65,12 @@ end
 def host_tag(explicit = nil)
   e = explicit.to_s.strip
   return e unless e.empty?
-  env = ENV["TOKEN_SHIELD_HOST"].to_s.strip
+  env = ENV["BRK_TOKEN_CARRY_HOST"].to_s.strip
   env.empty? ? "ruby-cli" : env
 end
 
 def session_id(host = nil)
-  env = ENV["TOKEN_SHIELD_SESSION"].to_s.strip
+  env = ENV["BRK_TOKEN_CARRY_SESSION"].to_s.strip
   env.empty? ? "#{host_tag(host)}-#{Time.now.utc.strftime('%Y%m%d')}" : env
 end
 
@@ -119,7 +119,7 @@ def stats_summary(as_json = false)
     return JSON.pretty_generate({ "calls" => calls, "raw_est_tokens" => raw, "sent_est_tokens" => sent, "saved_est_tokens" => saved, "pct_saved" => pct, "by_host" => by_host, "by_tool" => by_tool })
   end
   return "No telemetry recorded yet." if calls == 0
-  lines = ["token-shield Telemetry Summary (est. ~4 chars/token)", "=" * 54, "Total Calls : #{calls}", "Raw Tokens  : #{raw}", "Sent Tokens : #{sent}", "Saved Tokens: #{saved} (#{pct}%)", "", "By Tool:"]
+  lines = ["brk-token-carry Telemetry Summary (est. ~4 chars/token)", "=" * 54, "Total Calls : #{calls}", "Raw Tokens  : #{raw}", "Sent Tokens : #{sent}", "Saved Tokens: #{saved} (#{pct}%)", "", "By Tool:"]
   by_tool.sort_by { |_, b| -b["saved"] }.each do |k, b|
     p = b["raw"] > 0 ? ((b["saved"] * 100.0) / b["raw"]).round(1) : 0.0
     lines << format("  - %-18s calls=%-4d raw=%7d sent=%7d saved=%7d (%.1f%%)", k, b["calls"], b["raw"], b["sent"], b["saved"], p)
@@ -143,7 +143,7 @@ def session_metrics(root = ".", sid = "all", budget = 200_000)
   pct_used = [100.0, (burnt * 100.0) / b].min.round(1)
   pct_saved = raw > 0 ? ((saved * 100.0) / raw).round(1) : 0.0
   [
-    "[token-shield Session Metrics | session=#{sid || 'all'} | project=#{File.basename(File.expand_path(root))}]",
+    "[brk-token-carry Session Metrics | session=#{sid || 'all'} | project=#{File.basename(File.expand_path(root))}]",
     "Tokens Available : #{avail} / #{b} (#{(100.0 - pct_used).round(1)}% left)",
     "Tokens Burnt     : #{burnt} (#{pct_used}% of budget)",
     "Tokens Saved     : #{saved} (#{pct_saved}% vs #{raw} raw est.)",
@@ -277,7 +277,7 @@ def read_slice(path_str, start_line = 1, end_line = 120, force = false, host = n
 end
 
 def kb_path(base, sc)
-  sc == "global" ? File.join(state_dir, "global_kb.json") : File.join(base, ".token-shield", "kb.json")
+  sc == "global" ? File.join(state_dir, "global_kb.json") : File.join(base, ".brk-token-carry", "kb.json")
 end
 
 def load_kb(base, sc)
@@ -414,7 +414,7 @@ def kb_export(root = ".", scope = "both", _max_chars = 2400, host = nil)
   items, = load_scoped(base, scope)
   return "No KB entries found for #{File.basename(base)}." if items.empty?
   body, origin = format_scoped(base, items.first(20))
-  card = "# token-shield Knowledge Card — #{File.basename(base)} (scope=#{scope})\n> Paste once into ANY model.\n\n#{body}\n"
+  card = "# brk-token-carry Knowledge Card — #{File.basename(base)} (scope=#{scope})\n> Paste once into ANY model.\n\n#{body}\n"
   record_telemetry("kb_export", [card.length, origin * 4].max, card.length, host, "kb-export-#{scope}", File.basename(base))
   card
 end
@@ -454,23 +454,23 @@ def run_worker(task, text = "", file_path = "", backend = "auto", host = nil)
     begin
       case b
       when "ollama"
-        m = ENV["TOKEN_SHIELD_OLLAMA_MODEL"] || "qwen2.5:7b"
+        m = ENV["BRK_TOKEN_CARRY_OLLAMA_MODEL"] || "qwen2.5:7b"
         base = (ENV["OLLAMA_HOST"] || "http://127.0.0.1:11434").sub(/\/+\z/, "")
         d = post_json("#{base}/api/generate", {}, { "model" => m, "prompt" => prompt, "stream" => false })
         ans = d["response"].to_s.strip; route = "ollama:#{m}"
       when "openai_compat"
-        u = ENV["TOKEN_SHIELD_OPENAI_URL"].to_s; m = ENV["TOKEN_SHIELD_OPENAI_MODEL"].to_s
-        raise "TOKEN_SHIELD_OPENAI_URL/MODEL not set" if u.empty? || m.empty?
-        hdrs = ENV["TOKEN_SHIELD_OPENAI_API_KEY"].to_s.empty? ? {} : { "Authorization" => "Bearer #{ENV['TOKEN_SHIELD_OPENAI_API_KEY']}" }
+        u = ENV["BRK_TOKEN_CARRY_OPENAI_URL"].to_s; m = ENV["BRK_TOKEN_CARRY_OPENAI_MODEL"].to_s
+        raise "BRK_TOKEN_CARRY_OPENAI_URL/MODEL not set" if u.empty? || m.empty?
+        hdrs = ENV["BRK_TOKEN_CARRY_OPENAI_API_KEY"].to_s.empty? ? {} : { "Authorization" => "Bearer #{ENV['BRK_TOKEN_CARRY_OPENAI_API_KEY']}" }
         d = post_json("#{u.sub(/\/+\z/, '')}/chat/completions", hdrs, { "model" => m, "messages" => [{ "role" => "user", "content" => prompt }], "temperature" => 0.1 })
         ans = d.dig("choices", 0, "message", "content").to_s.strip; route = "openai_compat:#{m}"
       when "anthropic"
-        k = ENV["ANTHROPIC_API_KEY"].to_s; m = ENV["TOKEN_SHIELD_ANTHROPIC_MODEL"] || "claude-haiku-5-5"
+        k = ENV["ANTHROPIC_API_KEY"].to_s; m = ENV["BRK_TOKEN_CARRY_ANTHROPIC_MODEL"] || "claude-haiku-5-5"
         raise "ANTHROPIC_API_KEY not set" if k.empty?
         d = post_json("https://api.anthropic.com/v1/messages", { "x-api-key" => k, "anthropic-version" => "2023-06-01" }, { "model" => m, "max_tokens" => 1024, "messages" => [{ "role" => "user", "content" => prompt }] })
         ans = Array(d["content"]).select { |c| c["type"] == "text" }.map { |c| c["text"] }.join("\n").strip; route = "anthropic:#{m}"
       when "gemini"
-        k = ENV["GEMINI_API_KEY"].to_s; m = ENV["TOKEN_SHIELD_GEMINI_MODEL"] || "gemini-helium"
+        k = ENV["GEMINI_API_KEY"].to_s; m = ENV["BRK_TOKEN_CARRY_GEMINI_MODEL"] || "gemini-helium"
         raise "GEMINI_API_KEY not set" if k.empty?
         d = post_json("https://generativelanguage.googleapis.com/v1/interactions", { "x-goog-api-key" => k }, { "model" => m, "input" => prompt })
         step = Array(d["steps"]).reverse.find { |s| s["type"] == "model_output" }
@@ -535,7 +535,7 @@ def serve_mcp
     params = msg["params"] || {}
     case method
     when "initialize"
-      puts JSON.generate({ "jsonrpc" => "2.0", "id" => id, "result" => { "protocolVersion" => params["protocolVersion"] || "2024-11-05", "capabilities" => { "tools" => {} }, "serverInfo" => { "name" => "token-shield", "version" => VERSION, "runtime" => "ruby" } } })
+      puts JSON.generate({ "jsonrpc" => "2.0", "id" => id, "result" => { "protocolVersion" => params["protocolVersion"] || "2024-11-05", "capabilities" => { "tools" => {} }, "serverInfo" => { "name" => "brk-token-carry", "version" => VERSION, "runtime" => "ruby" } } })
     when "notifications/initialized", "notifications/cancelled" then next
     when "ping" then puts JSON.generate({ "jsonrpc" => "2.0", "id" => id, "result" => {} })
     when "tools/list" then puts JSON.generate({ "jsonrpc" => "2.0", "id" => id, "result" => { "tools" => TOOLS } })
@@ -560,7 +560,7 @@ end
 cmd = ARGV[0] || "help"
 case cmd
 when "mcp" then serve_mcp
-when "version", "--version" then puts "token-shield #{VERSION} (ruby)"
+when "version", "--version" then puts "brk-token-carry #{VERSION} (ruby)"
 when "stats" then puts stats_summary(ARGV.include?("--json"))
 when "map" then puts build_repo_map((ARGV[1] && !ARGV[1].start_with?("--")) ? ARGV[1] : ".", flag_val(ARGV, "--max-files", "80").to_i)
 when "slice" then puts read_slice(ARGV[1], flag_val(ARGV, "--start", ARGV[2] || 1), flag_val(ARGV, "--end", ARGV[3] || 120), ARGV.include?("--force"))
@@ -586,5 +586,5 @@ when "local"
   route, ans = run_worker(ARGV[1], text, flag_val(ARGV, "--file", ""), flag_val(ARGV, "--backend", "auto"))
   puts "[route=#{route}]\n#{ans}"
 else
-  puts "token-shield (Ruby zero-gem runtime v#{VERSION})\nCommands: mcp | map | slice | run | local | kb {brief,save,recall,export,delete} | metrics | stats | version"
+  puts "brk-token-carry (Ruby zero-gem runtime v#{VERSION})\nCommands: mcp | map | slice | run | local | kb {brief,save,recall,export,delete} | metrics | stats | version"
 end

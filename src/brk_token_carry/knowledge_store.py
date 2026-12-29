@@ -1,8 +1,8 @@
 """Persistent cross-session, cross-host, cross-repo Knowledge Base.
 
 Supports TWO scopes so verified understanding carries forward everywhere:
-- `repo`   : `<project>/.token-shield/kb.json` (project architecture, commands, gotchas)
-- `global` : `~/.token-shield/global_kb.json` (shared across ALL repos, chats & hosts)
+- `repo`   : `<project>/.brk-token-carry/kb.json` (project architecture, commands, gotchas)
+- `global` : `~/.brk-token-carry/global_kb.json` (shared across ALL repos, chats & hosts)
 - `both`   : merges repo + global entries seamlessly on read (`kb_brief`, `kb_recall`, `kb_export`)
 
 Works across Claude Code, Gemini CLI / Antigravity, GitHub Copilot, AWS Kiro, and
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import local_worker, repo_map, telemetry
 
-KB_REL_PATH = Path(".token-shield") / "kb.json"
+KB_REL_PATH = Path(".brk-token-carry") / "kb.json"
 VALID_KINDS = ("fact", "arch", "gotcha", "command")
 VALID_SCOPES = ("repo", "global", "both")
 
@@ -146,7 +146,7 @@ def kb_save(
     data = load_kb(base, scope=target_scope)
     existing = next((e for e in data["entries"] if e.get("key") == clean_key), None)
     origin_tok = max(0, int(tokens_burnt))
-    used_host = host or os.environ.get("TOKEN_SHIELD_HOST", "cli")
+    used_host = host or os.environ.get("BRK_TOKEN_CARRY_HOST", "cli")
 
     if existing:
         existing["topic"] = topic.strip() or existing.get("topic", "general")
@@ -309,7 +309,7 @@ def kb_brief(
     if not items:
         return (
             f"No KB yet for {base.name} (scope={scope}). "
-            "Run `token-shield kb bootstrap` or call `kb_save` once to persist understanding across ALL hosts."
+            "Run `brk-token-carry kb bootstrap` or call `kb_save` once to persist understanding across ALL hosts."
         )
 
     order = {"arch": 0, "command": 1, "gotcha": 2, "fact": 3}
@@ -388,7 +388,7 @@ def kb_export(
         used += est
     body, origin_sum, _ = _format_entries(base, picked)
     card = (
-        f"# token-shield Knowledge Card — {base.name} (scope={scope})\n"
+        f"# brk-token-carry Knowledge Card — {base.name} (scope={scope})\n"
         "> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama). "
         "Trust `[FRESH]` items without re-reading; re-read only `[STALE]` files.\n\n"
         f"{body}\n"

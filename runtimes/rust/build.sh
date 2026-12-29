@@ -5,9 +5,9 @@ cd "$ROOT"
 if command -v cargo >/dev/null 2>&1; then
   cargo build --release
   mkdir -p "$ROOT/bin"
-  cp "$ROOT/target/release/token-shield" "$ROOT/bin/token-shield"
+  cp "$ROOT/target/release/brk-token-carry" "$ROOT/bin/brk-token-carry"
 else
   mkdir -p "$ROOT/bin"
-  rustc --edition=2021 -O "$ROOT/src/main.rs" -o "$ROOT/bin/token-shield"
+  rustc --edition=2021 -O "$ROOT/src/main.rs" -o "$ROOT/bin/brk-token-carry"
 fi
-echo "Built $ROOT/bin/token-shield"
+echo "Built $ROOT/bin/brk-token-carry"

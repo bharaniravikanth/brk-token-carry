@@ -160,7 +160,7 @@ def format_session_metrics_text(snap: dict) -> str:
     """Compact text readout for MCP `session_metrics` tool calls."""
     s = snap["summary"]
     lines = [
-        f"[token-shield Session Metrics | session={snap['selected_session']} | project={snap['project']}]",
+        f"[brk-token-carry Session Metrics | session={snap['selected_session']} | project={snap['project']}]",
         f"Tokens Available : {s['available']:,} / {snap['budget']:,} ({round(100.0 - s['pct_used'], 1)}% left)",
         f"Tokens Burnt     : {s['burnt']:,} ({s['pct_used']}% of budget)",
         f"Tokens Saved     : {s['saved']:,} ({s['pct_saved']}% vs {s['raw']:,} raw est.)",
@@ -174,7 +174,7 @@ def format_session_metrics_text(snap: dict) -> str:
             f"  - {sess['session_id']:22s} avail={sess['available']:>9,} burnt={sess['burnt']:>7,} saved={sess['saved']:>8,} ({sess['pct_saved']}%)"
         )
     if not snap["sessions"]:
-        lines.append("  (No telemetry yet — run any token-shield tool to populate.)")
+        lines.append("  (No telemetry yet — run any brk-token-carry tool to populate.)")
     return "\n".join(lines)
 
 
@@ -183,7 +183,7 @@ HTML_TEMPLATE = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>token-shield · Comfy Token Board</title>
+<title>brk-token-carry · Comfy Token Board</title>
 <style>
   :root {
     --bg: #15171e;
@@ -326,7 +326,7 @@ HTML_TEMPLATE = r"""<!doctype html>
     <div class="brand">
       <span class="brand-dot" id="liveDot"></span>
       <div>
-        <h1>token-shield · Comfy Token Board</h1>
+        <h1>brk-token-carry · Comfy Token Board</h1>
         <div class="sub" id="projectLabel">Loading local telemetry...</div>
       </div>
       <span class="badge preview" id="previewBadge" style="display:none;">PREVIEW DATA</span>
@@ -544,7 +544,7 @@ function render(data) {
       <div class="tool-meta"><span class="tool-name">${esc(name)}</span><span class="tool-nums">${b.calls}× · burnt ${fmt(b.burnt)} · saved ${fmt(b.saved)} (${pct}%)</span></div>
       <div class="bar-track" style="margin-top:0"><div class="bar-fill" style="width:${w}%;background:var(--saved)"></div></div>
     </div>`;
-  }).join("") : `<div class="kpi-sub">No tool calls recorded yet. Try clicking <b>Preview</b> to see how the board looks, or run any token-shield command.</div>`;
+  }).join("") : `<div class="kpi-sub">No tool calls recorded yet. Try clicking <b>Preview</b> to see how the board looks, or run any brk-token-carry command.</div>`;
 
   // Hosts panel
   const hosts = Object.entries(data.by_host || {}).sort((a, b) => b[1].saved - a[1].saved);
@@ -692,7 +692,7 @@ def serve(
 
     server = ThreadingHTTPServer((host, port), Handler)
     url = f"http://{host}:{port}"
-    print(f"token-shield Comfy Token Board running at {url} (Ctrl+C to stop)")
+    print(f"brk-token-carry Comfy Token Board running at {url} (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
     try:

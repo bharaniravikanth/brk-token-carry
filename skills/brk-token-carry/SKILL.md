@@ -1,5 +1,5 @@
 ---
-name: token-shield
+name: brk-token-carry
 description: >-
   Cuts wasted LLM tokens and carries forward saved repo/global notes across Claude Code, Gemini CLI /
   Antigravity, GitHub Copilot, and AWS Kiro. Runs on Python, Java 21, Go, or Rust with zero external
@@ -8,7 +8,7 @@ description: >-
   Ollama, OpenAI-compatible servers, Anthropic Haiku 5.5, or Gemini Helium.
 ---
 
-# token-shield
+# brk-token-carry
 
 Keep context small and don't re-learn the same codebase twice.
 
@@ -19,19 +19,19 @@ Keep context small and don't re-learn the same codebase twice.
 4. Keep `.claudeignore`, `.geminiignore`, `.copilotignore`, and `.kiroignore` blocking binaries, media, `target/`, `build/`, `node_modules/`, and `.env*`.
 5. Run `repo_map(root)` before opening unfamiliar folders. It extracts symbols and line numbers for Python, Java/Spring annotations, Kotlin, Go, Rust, JS/TS, and C/C++.
 6. Read targeted ranges with `read_slice(path, start_line, end_line)`. Repeated unchanged slices come back as `UNCHANGED (cached sha256=...)`.
-7. Wrap noisy commands (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`. Raw logs are archived locally under `~/.token-shield/logs/`.
+7. Wrap noisy commands (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`. Raw logs are archived locally under `~/.brk-token-carry/logs/`.
 8. Hand off summaries, JSON extraction, and commit messages to `local_worker(task, file_path)` — tries local `ollama` first, then `openai_compat`, `anthropic`, and `gemini`.
-9. Run `session_metrics(budget=200000, session_id="all")` in chat — or run `token-shield ui` (or `token-shield ui --export board.html`) — to open the Comfy-style node board showing **Tokens Available**, **Tokens Burnt**, and **Tokens Saved** per session.
+9. Run `session_metrics(budget=200000, session_id="all")` in chat — or run `brk-token-carry ui` (or `brk-token-carry ui --export board.html`) — to open the Comfy-style node board showing **Tokens Available**, **Tokens Burnt**, and **Tokens Saved** per session.
 10. Run `get_stats()` anytime for cumulative tool and host totals.
 
 ## Runtimes (all share the same core tools & state files)
-- **Python 3.10+:** `python3 -m token_shield.mcp_server` *(11 tools + `token-shield ui`)*
-- **Java 21+:** `java -jar runtimes/java/build/token-shield.jar mcp` *(10 tools)*
-- **Go 1.22+:** `runtimes/go/bin/token-shield mcp` *(10 tools)*
-- **Rust 1.78+:** `runtimes/rust/bin/token-shield mcp` *(10 tools)*
-- **Node.js 18+:** `node runtimes/node/token-shield.mjs mcp` *(11 tools incl. `session_metrics`)*
-- **Ruby 2.6+:** `ruby runtimes/ruby/token_shield.rb mcp` *(11 tools incl. `session_metrics`)*
+- **Python 3.10+:** `python3 -m brk_token_carry.mcp_server` *(11 tools + `brk-token-carry ui`)*
+- **Java 21+:** `java -jar runtimes/java/build/brk-token-carry.jar mcp` *(10 tools)*
+- **Go 1.22+:** `runtimes/go/bin/brk-token-carry mcp` *(10 tools)*
+- **Rust 1.78+:** `runtimes/rust/bin/brk-token-carry mcp` *(10 tools)*
+- **Node.js 18+:** `node runtimes/node/brk-token-carry.mjs mcp` *(11 tools incl. `session_metrics`)*
+- **Ruby 2.6+:** `ruby runtimes/ruby/brk_token_carry.rb mcp` *(11 tools incl. `session_metrics`)*
 
 `repo_map` indexes 24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, and C/C++.
 
-Switch runtimes anytime: `token-shield install-global --hosts all --runtime <python|java|go|rust|node|ruby>`.
+Switch runtimes anytime: `brk-token-carry install-global --hosts all --runtime <python|java|go|rust|node|ruby>`.

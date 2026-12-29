@@ -13,16 +13,16 @@ pub const VERSION: &str = "1.2.0";
 
 const IGNORES: &[&str] = &[
     ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__",
-    "dist", "build", "target", ".next", ".cache", "renders", "out", "coverage", ".token-shield",
+    "dist", "build", "target", ".next", ".cache", "renders", "out", "coverage", ".brk-token-carry",
 ];
 const CODE_EXTS: &[&str] = &["py", "ts", "tsx", "js", "jsx", "mjs", "java", "kt", "go", "rs", "c", "cpp", "h"];
 
 pub fn state_dir() -> PathBuf {
-    if let Ok(v) = env::var("TOKEN_SHIELD_HOME") {
+    if let Ok(v) = env::var("BRK_TOKEN_CARRY_HOME") {
         if !v.trim().is_empty() { return PathBuf::from(v.trim()); }
     }
     let home = env::var("HOME").or_else(|_| env::var("USERPROFILE")).unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".token-shield")
+    PathBuf::from(home).join(".brk-token-carry")
 }
 
 pub fn now_iso() -> String {
@@ -36,7 +36,7 @@ pub fn estimate_tokens(s: &str) -> i64 {
 
 pub fn host_tag(explicit: &str) -> String {
     if !explicit.trim().is_empty() { return explicit.to_string(); }
-    env::var("TOKEN_SHIELD_HOST").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "rust-cli".into())
+    env::var("BRK_TOKEN_CARRY_HOST").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "rust-cli".into())
 }
 
 pub fn record_telemetry(tool: &str, raw_chars: usize, sent_chars: usize, host: &str, route: &str, note: &str) {
@@ -109,9 +109,9 @@ pub fn stats_summary(as_json: bool) -> String {
             ("pct_saved", Val::Num(pct)), ("by_host", Val::Obj(bh)), ("by_tool", Val::Obj(bt)),
         ]));
     }
-    if calls == 0 { return "No telemetry recorded yet. Run `token-shield run -- <cmd>` or call an MCP tool.".into(); }
+    if calls == 0 { return "No telemetry recorded yet. Run `brk-token-carry run -- <cmd>` or call an MCP tool.".into(); }
     let mut out = format!(
-        "token-shield Telemetry Summary (est. ~4 chars/token)\n{}\nTotal Calls : {calls}\nRaw Tokens  : {raw}\nSent Tokens : {sent}\nSaved Tokens: {saved} ({pct:.1}%)\n\nBy Tool:\n",
+        "brk-token-carry Telemetry Summary (est. ~4 chars/token)\n{}\nTotal Calls : {calls}\nRaw Tokens  : {raw}\nSent Tokens : {sent}\nSaved Tokens: {saved} ({pct:.1}%)\n\nBy Tool:\n",
         "=".repeat(54)
     );
     for (k, v) in by_tool {

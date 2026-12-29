@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_DIR = Path(os.environ.get("TOKEN_SHIELD_HOME", Path.home() / ".token-shield"))
+STATE_DIR = Path(os.environ.get("BRK_TOKEN_CARRY_HOME", Path.home() / ".brk-token-carry"))
 TELEMETRY_FILE = STATE_DIR / "telemetry.jsonl"
 DEFAULT_BUDGET = 200_000
 SESSION_GAP_SECONDS = 30 * 60  # group legacy events lacking session_id into 30-min sessions
@@ -22,13 +22,13 @@ def estimate_tokens(text: str) -> int:
 
 
 def current_session_id(explicit: str | None = None, host: str | None = None) -> str:
-    """Return active session ID from arg, TOKEN_SHIELD_SESSION, or host+date fallback."""
+    """Return active session ID from arg, BRK_TOKEN_CARRY_SESSION, or host+date fallback."""
     if explicit and explicit.strip():
         return explicit.strip()
-    env_sid = os.environ.get("TOKEN_SHIELD_SESSION", "").strip()
+    env_sid = os.environ.get("BRK_TOKEN_CARRY_SESSION", "").strip()
     if env_sid:
         return env_sid
-    h = (host or os.environ.get("TOKEN_SHIELD_HOST", "cli")).strip() or "cli"
+    h = (host or os.environ.get("BRK_TOKEN_CARRY_HOST", "cli")).strip() or "cli"
     day = datetime.now(timezone.utc).strftime("%Y%m%d")
     return f"{h}-{day}"
 
@@ -47,7 +47,7 @@ def record(
     raw_tok = max(0, (raw_chars + 3) // 4)
     sent_tok = max(0, (sent_chars + 3) // 4)
     saved_tok = max(0, raw_tok - sent_tok)
-    used_host = host or os.environ.get("TOKEN_SHIELD_HOST", "cli")
+    used_host = host or os.environ.get("BRK_TOKEN_CARRY_HOST", "cli")
     sid = current_session_id(session_id, used_host)
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -236,9 +236,9 @@ def summarize() -> dict:
 
 def format_stats_table(stats: dict) -> str:
     if stats["calls"] == 0:
-        return "No telemetry recorded yet. Run `token-shield run -- <cmd>` or call an MCP tool."
+        return "No telemetry recorded yet. Run `brk-token-carry run -- <cmd>` or call an MCP tool."
     lines = [
-        "token-shield Telemetry Summary (est. ~4 chars/token)",
+        "brk-token-carry Telemetry Summary (est. ~4 chars/token)",
         "=" * 54,
         f"Total Calls : {stats['calls']}",
         f"Raw Tokens  : {stats['raw_est_tokens']:,}",

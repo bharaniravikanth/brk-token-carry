@@ -1,4 +1,4 @@
-package tokenshield;
+package brktokencarry;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -6,9 +6,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-/** CLI entrypoint for token-shield Java 21 runtime (zero external dependencies). */
-public final class TokenShield {
-    private TokenShield() {}
+/** CLI entrypoint for brk-token-carry Java 21 runtime (zero external dependencies). */
+public final class BrkTokenCarry {
+    private BrkTokenCarry() {}
 
     private static String flagVal(List<String> args, String name, String def) {
         for (int i = 0; i < args.size() - 1; i++) {
@@ -37,7 +37,7 @@ public final class TokenShield {
     public static void main(String[] rawArgs) throws Exception {
         if (rawArgs.length == 0 || "help".equals(rawArgs[0]) || "--help".equals(rawArgs[0])) {
             System.out.println("""
-                token-shield (Java 21 zero-dependency runtime v1.2.0)
+                brk-token-carry (Java 21 zero-dependency runtime v1.2.0)
                 Commands:
                   mcp
                   map [root] [--max-files N]
@@ -59,7 +59,7 @@ public final class TokenShield {
 
         switch (cmd) {
             case "mcp" -> McpServer.serve();
-            case "version", "--version" -> System.out.println("token-shield " + McpServer.VERSION + " (java)");
+            case "version", "--version" -> System.out.println("brk-token-carry " + McpServer.VERSION + " (java)");
             case "stats" -> System.out.println(Core.statsSummary(hasFlag(rest, "--json")));
             case "map" -> {
                 List<String> pos = positionals(rest, "--max-files", "--host");

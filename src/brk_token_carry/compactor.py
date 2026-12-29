@@ -87,7 +87,7 @@ def run_compact(
     tail_lines: int = 20,
     host: str | None = None,
 ) -> dict:
-    """Execute command, archive full raw log to ~/.token-shield/logs/, return compact summary."""
+    """Execute command, archive full raw log to ~/.brk-token-carry/logs/, return compact summary."""
     log_dir = telemetry.STATE_DIR / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")

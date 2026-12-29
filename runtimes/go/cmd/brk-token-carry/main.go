@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bharaniravikanth/token-shield/runtimes/go/internal/core"
+	"github.com/bharaniravikanth/brk-token-carry/runtimes/go/internal/core"
 )
 
 func strArg(m map[string]any, k, def string) string {
@@ -127,7 +127,7 @@ func serveMCP() {
 			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{
 				"protocolVersion": strArg(msg.Params, "protocolVersion", "2024-11-05"),
 				"capabilities":    map[string]any{"tools": map[string]any{}},
-				"serverInfo":      map[string]any{"name": "token-shield", "version": core.Version, "runtime": "go"},
+				"serverInfo":      map[string]any{"name": "brk-token-carry", "version": core.Version, "runtime": "go"},
 			}})
 		case "notifications/initialized", "notifications/cancelled":
 			continue
@@ -196,7 +196,7 @@ func posArgs(args []string, valued ...string) []string {
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "--help" {
-		fmt.Println("token-shield (Go zero-dependency runtime v" + core.Version + ")\nCommands: mcp | map | slice | run | local | kb {brief,save,recall,export,delete} | stats | version")
+		fmt.Println("brk-token-carry (Go zero-dependency runtime v" + core.Version + ")\nCommands: mcp | map | slice | run | local | kb {brief,save,recall,export,delete} | stats | version")
 		return
 	}
 	cmd := os.Args[1]
@@ -206,7 +206,7 @@ func main() {
 	case "mcp":
 		serveMCP()
 	case "version", "--version":
-		fmt.Printf("token-shield %s (go)\n", core.Version)
+		fmt.Printf("brk-token-carry %s (go)\n", core.Version)
 	case "stats":
 		fmt.Println(core.StatsSummary(hasFlag(rest, "--json")))
 	case "map":

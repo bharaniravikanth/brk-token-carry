@@ -49,7 +49,7 @@ func KBPath(root, scope string) string {
 		return filepath.Join(StateDir(), "global_kb.json")
 	}
 	base, _ := filepath.Abs(root)
-	return filepath.Join(base, ".token-shield", "kb.json")
+	return filepath.Join(base, ".brk-token-carry", "kb.json")
 }
 
 func loadKB(root, scope string) KBFile {
@@ -453,7 +453,7 @@ func KBExport(root, scope string, maxChars int, host string) string {
 		used += est
 	}
 	body, originSum := formatScoped(base, picked)
-	card := fmt.Sprintf("# token-shield Knowledge Card — %s (scope=%s)\n> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama).\n\n%s\n", filepath.Base(base), scope, body)
+	card := fmt.Sprintf("# brk-token-carry Knowledge Card — %s (scope=%s)\n> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama).\n\n%s\n", filepath.Base(base), scope, body)
 	rawChars := originSum * 4
 	if len(card) > rawChars {
 		rawChars = len(card)

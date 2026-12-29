@@ -1,4 +1,4 @@
-package tokenshield;
+package brktokencarry;
 
 import java.io.IOException;
 import java.net.URI;
@@ -53,8 +53,8 @@ public final class LocalWorker {
     }
 
     private static String callOpenAiCompat(String prompt, String baseUrl, String model, String apiKey) throws Exception {
-        if (baseUrl.isBlank()) throw new RuntimeException("TOKEN_SHIELD_OPENAI_URL is not set.");
-        if (model.isBlank()) throw new RuntimeException("TOKEN_SHIELD_OPENAI_MODEL is not set.");
+        if (baseUrl.isBlank()) throw new RuntimeException("BRK_TOKEN_CARRY_OPENAI_URL is not set.");
+        if (model.isBlank()) throw new RuntimeException("BRK_TOKEN_CARRY_OPENAI_MODEL is not set.");
         Map<String, String> headers = new LinkedHashMap<>();
         if (!apiKey.isBlank()) headers.put("Authorization", "Bearer " + apiKey);
         Map<String, Object> body = new LinkedHashMap<>();
@@ -127,24 +127,24 @@ public final class LocalWorker {
             try {
                 switch (b) {
                     case "ollama" -> {
-                        String m = env("TOKEN_SHIELD_OLLAMA_MODEL", "qwen2.5:7b");
+                        String m = env("BRK_TOKEN_CARRY_OLLAMA_MODEL", "qwen2.5:7b");
                         result = callOllama(prompt, m);
                         route = "ollama:" + m;
                     }
                     case "openai_compat" -> {
-                        String u = env("TOKEN_SHIELD_OPENAI_URL", "");
-                        String m = env("TOKEN_SHIELD_OPENAI_MODEL", "");
-                        String k = env("TOKEN_SHIELD_OPENAI_API_KEY", "");
+                        String u = env("BRK_TOKEN_CARRY_OPENAI_URL", "");
+                        String m = env("BRK_TOKEN_CARRY_OPENAI_MODEL", "");
+                        String k = env("BRK_TOKEN_CARRY_OPENAI_API_KEY", "");
                         result = callOpenAiCompat(prompt, u, m, k);
                         route = "openai_compat:" + m;
                     }
                     case "anthropic" -> {
-                        String m = env("TOKEN_SHIELD_ANTHROPIC_MODEL", "claude-haiku-5-5");
+                        String m = env("BRK_TOKEN_CARRY_ANTHROPIC_MODEL", "claude-haiku-5-5");
                         result = callAnthropic(prompt, m);
                         route = "anthropic:" + m;
                     }
                     case "gemini" -> {
-                        String m = env("TOKEN_SHIELD_GEMINI_MODEL", "gemini-helium");
+                        String m = env("BRK_TOKEN_CARRY_GEMINI_MODEL", "gemini-helium");
                         result = callGemini(prompt, m);
                         route = "gemini:" + m;
                     }

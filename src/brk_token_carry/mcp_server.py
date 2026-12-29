@@ -1,4 +1,4 @@
-"""Zero-dependency stdio JSON-RPC 2.0 MCP server for token-shield."""
+"""Zero-dependency stdio JSON-RPC 2.0 MCP server for brk-token-carry."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ TOOLS = [
     },
     {
         "name": "kb_save",
-        "description": "Persist a compact verified fact, architecture insight, command, or gotcha into repo (.token-shield/kb.json) or global (~/.token-shield/global_kb.json) KB with SHA-256 hashes and origin token cost.",
+        "description": "Persist a compact verified fact, architecture insight, command, or gotcha into repo (.brk-token-carry/kb.json) or global (~/.brk-token-carry/global_kb.json) KB with SHA-256 hashes and origin token cost.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -137,7 +137,7 @@ TOOLS = [
     },
     {
         "name": "session_metrics",
-        "description": "Return per-session Tokens Available, Tokens Burnt (sent), and Tokens Saved (plus KB health). Pair with `token-shield ui` for the Comfy-style visual board.",
+        "description": "Return per-session Tokens Available, Tokens Burnt (sent), and Tokens Saved (plus KB health). Pair with `brk-token-carry ui` for the Comfy-style visual board.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -247,7 +247,7 @@ def handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
             "result": {
                 "protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "token-shield", "version": __version__},
+                "serverInfo": {"name": "brk-token-carry", "version": __version__},
             },
         }
     if method in ("notifications/initialized", "notifications/cancelled"):

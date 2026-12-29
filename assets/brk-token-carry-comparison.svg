@@ -5,7 +5,7 @@
 
   <!-- Row 1: repo_map -->
   <text x="36" y="114" fill="#e2e8f0" font-size="14" font-weight="700">1. Codebase Discovery</text>
-  <text x="36" y="132" fill="#94a3b8" font-size="11.5">token-shield repo (full read vs repo_map)</text>
+  <text x="36" y="132" fill="#94a3b8" font-size="11.5">brk-token-carry repo (full read vs repo_map)</text>
   <rect x="330" y="96" width="520" height="22" rx="6" fill="#334155"/>
   <text x="862" y="112" fill="#cbd5e1" font-size="12" font-weight="600">12,015 tok</text>
   <rect x="330" y="123" width="15" height="22" rx="6" fill="#10b981"/>
@@ -31,5 +31,5 @@
   <rect x="330" y="311" width="12" height="12" rx="3" fill="#334155"/>
   <text x="348" y="321" fill="#94a3b8" font-size="11.5">Naive full context (100% baseline per row)</text>
   <rect x="615" y="311" width="12" height="12" rx="3" fill="#10b981"/>
-  <text x="633" y="321" fill="#94a3b8" font-size="11.5">With token-shield (single-call measured)</text>
+  <text x="633" y="321" fill="#94a3b8" font-size="11.5">With brk-token-carry (single-call measured)</text>
 </svg>

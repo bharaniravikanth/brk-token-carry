@@ -19,11 +19,11 @@ from . import telemetry
 VALID_BACKENDS = ("auto", "ollama", "openai_compat", "anthropic", "gemini")
 
 DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
-DEFAULT_OLLAMA_MODEL = os.environ.get("TOKEN_SHIELD_OLLAMA_MODEL", "qwen2.5:7b")
-DEFAULT_OPENAI_URL = os.environ.get("TOKEN_SHIELD_OPENAI_URL", "")
-DEFAULT_OPENAI_MODEL = os.environ.get("TOKEN_SHIELD_OPENAI_MODEL", "")
-DEFAULT_ANTHROPIC_MODEL = os.environ.get("TOKEN_SHIELD_ANTHROPIC_MODEL", "claude-haiku-5-5")
-DEFAULT_GEMINI_MODEL = os.environ.get("TOKEN_SHIELD_GEMINI_MODEL", "gemini-helium")
+DEFAULT_OLLAMA_MODEL = os.environ.get("BRK_TOKEN_CARRY_OLLAMA_MODEL", "qwen2.5:7b")
+DEFAULT_OPENAI_URL = os.environ.get("BRK_TOKEN_CARRY_OPENAI_URL", "")
+DEFAULT_OPENAI_MODEL = os.environ.get("BRK_TOKEN_CARRY_OPENAI_MODEL", "")
+DEFAULT_ANTHROPIC_MODEL = os.environ.get("BRK_TOKEN_CARRY_ANTHROPIC_MODEL", "claude-haiku-5-5")
+DEFAULT_GEMINI_MODEL = os.environ.get("BRK_TOKEN_CARRY_GEMINI_MODEL", "gemini-helium")
 
 
 def _call_ollama(prompt: str, model: str, timeout: int = 90) -> str:
@@ -37,9 +37,9 @@ def _call_ollama(prompt: str, model: str, timeout: int = 90) -> str:
 
 def _call_openai_compat(prompt: str, base_url: str, model: str, api_key: str = "", timeout: int = 90) -> str:
     if not base_url:
-        raise RuntimeError("TOKEN_SHIELD_OPENAI_URL is not set.")
+        raise RuntimeError("BRK_TOKEN_CARRY_OPENAI_URL is not set.")
     if not model:
-        raise RuntimeError("TOKEN_SHIELD_OPENAI_MODEL is not set.")
+        raise RuntimeError("BRK_TOKEN_CARRY_OPENAI_MODEL is not set.")
     url = f"{base_url.rstrip('/')}/chat/completions"
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -139,24 +139,24 @@ def run_local_worker(
     for b in backends:
         try:
             if b == "ollama":
-                model = os.environ.get("TOKEN_SHIELD_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+                model = os.environ.get("BRK_TOKEN_CARRY_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
                 result = _call_ollama(prompt, model)
                 used_route = f"ollama:{model}"
                 break
             if b == "openai_compat":
-                url = os.environ.get("TOKEN_SHIELD_OPENAI_URL", DEFAULT_OPENAI_URL)
-                model = os.environ.get("TOKEN_SHIELD_OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
-                key = os.environ.get("TOKEN_SHIELD_OPENAI_API_KEY", "")
+                url = os.environ.get("BRK_TOKEN_CARRY_OPENAI_URL", DEFAULT_OPENAI_URL)
+                model = os.environ.get("BRK_TOKEN_CARRY_OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
+                key = os.environ.get("BRK_TOKEN_CARRY_OPENAI_API_KEY", "")
                 result = _call_openai_compat(prompt, url, model, api_key=key)
                 used_route = f"openai_compat:{model}"
                 break
             if b == "anthropic":
-                model = os.environ.get("TOKEN_SHIELD_ANTHROPIC_MODEL", DEFAULT_ANTHROPIC_MODEL)
+                model = os.environ.get("BRK_TOKEN_CARRY_ANTHROPIC_MODEL", DEFAULT_ANTHROPIC_MODEL)
                 result = _call_anthropic(prompt, model)
                 used_route = f"anthropic:{model}"
                 break
             if b == "gemini":
-                model = os.environ.get("TOKEN_SHIELD_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+                model = os.environ.get("BRK_TOKEN_CARRY_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
                 result = _call_gemini(prompt, model)
                 used_route = f"gemini:{model}"
                 break

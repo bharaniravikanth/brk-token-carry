@@ -1,4 +1,4 @@
-"""CLI entrypoint for token-shield."""
+"""CLI entrypoint for brk-token-carry."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from . import adapters, compactor, dashboard, knowledge_store, local_worker, mcp
 def cmd_init(args: argparse.Namespace) -> int:
     hosts = [h.strip().lower() for h in args.hosts.split(",") if h.strip()]
     res = adapters.init_workspace(args.dir, hosts=hosts, runtime=args.runtime, overwrite=args.overwrite)
-    print(f"token-shield initialized in {res['target']} (runtime={res['runtime']}) for hosts: {', '.join(res['hosts'])}")
+    print(f"brk-token-carry initialized in {res['target']} (runtime={res['runtime']}) for hosts: {', '.join(res['hosts'])}")
     print(f"Created ({len(res['created'])}):")
     for p in res["created"]:
         print(f"  + {p}")
@@ -34,7 +34,7 @@ def cmd_install_global(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
     )
     prefix = "[DRY RUN] " if res["dry_run"] else ""
-    print(f"{prefix}token-shield global install ({res['home']}, runtime={res['runtime']}) for hosts: {', '.join(res['hosts'])}")
+    print(f"{prefix}brk-token-carry global install ({res['home']}, runtime={res['runtime']}) for hosts: {', '.join(res['hosts'])}")
     if res["updated"]:
         print(f"Merged / Updated ({len(res['updated'])}):")
         for p in res["updated"]:
@@ -59,7 +59,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     if command and command[0] == "--":
         command = command[1:]
     if not command:
-        print("Usage: token-shield run -- <command>", file=sys.stderr)
+        print("Usage: brk-token-carry run -- <command>", file=sys.stderr)
         return 2
     cmd_arg: str | list[str] = command if len(command) > 1 else command[0]
     res = compactor.run_compact(cmd_arg, cwd=args.cwd, max_errors=args.max_errors, tail_lines=args.tail_lines, host=args.host)
@@ -177,7 +177,7 @@ def cmd_handoff(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(prog="token-shield", description="Cut wasted LLM tokens & carry forward a persistent KB across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.")
+    p = argparse.ArgumentParser(prog="brk-token-carry", description="Cut wasted LLM tokens & carry forward a persistent KB across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.")
     sub = p.add_subparsers(dest="subcommand", required=True)
 
     pi = sub.add_parser("init", help="Generate per-repo configs for claude, gemini, copilot, kiro")
@@ -187,7 +187,7 @@ def main() -> None:
     pi.add_argument("--overwrite", action="store_true")
     pi.set_defaults(func=cmd_init)
 
-    pg = sub.add_parser("install-global", help="Non-destructively wire token-shield globally across all 4 hosts")
+    pg = sub.add_parser("install-global", help="Non-destructively wire brk-token-carry globally across all 4 hosts")
     pg.add_argument("--hosts", default="all", help="Comma-separated: all | claude,gemini,copilot,kiro")
     pg.add_argument("--runtime", choices=list(adapters.ALL_RUNTIMES), default="python", help="MCP server runtime: python | java | go | rust | node | ruby")
     pg.add_argument("--home", default=None, help="Override home directory (useful for testing)")

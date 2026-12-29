@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency Node.js 18+ MCP server & CLI for token-shield (shares all files with Python/Java/Go/Rust/Ruby).
+// Zero-dependency Node.js 18+ MCP server & CLI for brk-token-carry (shares all files with Python/Java/Go/Rust/Ruby).
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -10,7 +10,7 @@ import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 
 const VERSION = "1.3.0";
-const IGNORE_DIRS = new Set([".git",".hg",".svn","node_modules",".venv","venv","__pycache__","dist","build","target",".next",".cache","renders","out","coverage","vendor","Pods",".dart_tool",".terraform",".token-shield"]);
+const IGNORE_DIRS = new Set([".git",".hg",".svn","node_modules",".venv","venv","__pycache__","dist","build","target",".next",".cache","renders","out","coverage","vendor","Pods",".dart_tool",".terraform",".brk-token-carry"]);
 const CODE_EXTS = new Set([".py",".ts",".tsx",".mts",".cts",".js",".jsx",".mjs",".cjs",".java",".kt",".scala",".go",".rs",".c",".cc",".cpp",".cxx",".h",".hpp",".cs",".rb",".php",".swift",".dart",".ex",".exs",".lua",".sh",".bash",".zsh",".sql",".tf",".vue",".svelte"]);
 const SKIP_NAMES = new Set(["if","for","while","switch","catch","return","new","try","else","end"]);
 const KIND_ORDER = { arch: 0, command: 1, gotcha: 2, fact: 3 };
@@ -43,12 +43,12 @@ const EXT_FAM = {
   ".c":"c",".cc":"c",".cpp":"c",".cxx":"c",".h":"c",".hpp":"c",
 };
 
-const stateDir = () => process.env.TOKEN_SHIELD_HOME?.trim() ? path.resolve(process.env.TOKEN_SHIELD_HOME.trim()) : path.join(os.homedir(), ".token-shield");
+const stateDir = () => process.env.BRK_TOKEN_CARRY_HOME?.trim() ? path.resolve(process.env.BRK_TOKEN_CARRY_HOME.trim()) : path.join(os.homedir(), ".brk-token-carry");
 const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 const estTok = (s) => (!s ? 0 : Math.max(1, Math.floor((s.length + 3) / 4)));
 const sha12 = (buf) => crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
-const hostTag = (h) => (h && h.trim()) || process.env.TOKEN_SHIELD_HOST?.trim() || "node-cli";
-const sessionId = (h) => process.env.TOKEN_SHIELD_SESSION?.trim() || `${hostTag(h)}-${nowIso().slice(0,10).replace(/-/g,"")}`;
+const hostTag = (h) => (h && h.trim()) || process.env.BRK_TOKEN_CARRY_HOST?.trim() || "node-cli";
+const sessionId = (h) => process.env.BRK_TOKEN_CARRY_SESSION?.trim() || `${hostTag(h)}-${nowIso().slice(0,10).replace(/-/g,"")}`;
 
 function recordTelemetry(tool, rawChars, sentChars, host, route, note = "") {
   try {
@@ -81,8 +81,8 @@ function statsSummary(asJson = false) {
   }
   const pct = raw ? Math.round((saved * 1000) / raw) / 10 : 0;
   if (asJson) return JSON.stringify({ calls, raw_est_tokens: raw, sent_est_tokens: sent, saved_est_tokens: saved, pct_saved: pct, by_host: byHost, by_tool: byTool }, null, 2);
-  if (!calls) return "No telemetry recorded yet. Run `token-shield run -- <cmd>` or call an MCP tool.";
-  const lines = ["token-shield Telemetry Summary (est. ~4 chars/token)", "=".repeat(54), `Total Calls : ${calls}`, `Raw Tokens  : ${raw}`, `Sent Tokens : ${sent}`, `Saved Tokens: ${saved} (${pct}%)`, "", "By Tool:"];
+  if (!calls) return "No telemetry recorded yet. Run `brk-token-carry run -- <cmd>` or call an MCP tool.";
+  const lines = ["brk-token-carry Telemetry Summary (est. ~4 chars/token)", "=".repeat(54), `Total Calls : ${calls}`, `Raw Tokens  : ${raw}`, `Sent Tokens : ${sent}`, `Saved Tokens: ${saved} (${pct}%)`, "", "By Tool:"];
   for (const [k, b] of Object.entries(byTool).sort((a,b) => b[1].saved - a[1].saved)) {
     const p = b.raw ? Math.round((b.saved * 1000) / b.raw) / 10 : 0;
     lines.push(`  - ${k.padEnd(18)} calls=${String(b.calls).padEnd(4)} raw=${String(b.raw).padStart(7)} sent=${String(b.sent).padStart(7)} saved=${String(b.saved).padStart(7)} (${p}%)`);
@@ -106,7 +106,7 @@ function sessionMetrics(root = ".", sid = "all", budget = 200000) {
   const pctUsed = Math.round(Math.min(100, (burnt / b) * 100) * 10) / 10;
   const pctSaved = raw ? Math.round((saved / raw) * 1000) / 10 : 0;
   return [
-    `[token-shield Session Metrics | session=${sid || "all"} | project=${path.basename(path.resolve(root))}]`,
+    `[brk-token-carry Session Metrics | session=${sid || "all"} | project=${path.basename(path.resolve(root))}]`,
     `Tokens Available : ${avail.toLocaleString()} / ${b.toLocaleString()} (${(100 - pctUsed).toFixed(1)}% left)`,
     `Tokens Burnt     : ${burnt.toLocaleString()} (${pctUsed}% of budget)`,
     `Tokens Saved     : ${saved.toLocaleString()} (${pctSaved}% vs ${raw.toLocaleString()} raw est.)`,
@@ -234,7 +234,7 @@ function readSlice(filePath, startLine = 1, endLine = 120, force = false, host) 
   return out;
 }
 
-const kbPath = (base, sc) => sc === "global" ? path.join(stateDir(), "global_kb.json") : path.join(base, ".token-shield", "kb.json");
+const kbPath = (base, sc) => sc === "global" ? path.join(stateDir(), "global_kb.json") : path.join(base, ".brk-token-carry", "kb.json");
 const emptyKb = (label, sc) => ({ schema_version: 2, scope: sc, project: label, updated_at: nowIso(), total_origin_tokens_invested: 0, total_carry_forward_tokens_saved: 0, entries: [] });
 function loadKb(base, sc) {
   const s = sc === "global" ? "global" : "repo";
@@ -351,7 +351,7 @@ function kbExport(root = ".", scope = "both", maxChars = 2400, host) {
   const [items] = loadScoped(base, scope);
   if (!items.length) return `No KB entries found for ${path.basename(base)}.`;
   const [body, origin] = formatScoped(base, items.slice(0, 20));
-  const card = `# token-shield Knowledge Card — ${path.basename(base)} (scope=${scope})\n> Paste once into ANY model.\n\n${body}\n`;
+  const card = `# brk-token-carry Knowledge Card — ${path.basename(base)} (scope=${scope})\n> Paste once into ANY model.\n\n${body}\n`;
   recordTelemetry("kb_export", Math.max(card.length, origin * 4), card.length, host, `kb-export-${scope}`, path.basename(base));
   return card;
 }
@@ -392,22 +392,22 @@ async function runWorker(task, text = "", filePath = "", backend = "auto", host)
     try {
       let route = "", ans = "";
       if (b === "ollama") {
-        const m = process.env.TOKEN_SHIELD_OLLAMA_MODEL || "qwen2.5:7b";
+        const m = process.env.BRK_TOKEN_CARRY_OLLAMA_MODEL || "qwen2.5:7b";
         const d = await postJson(`${(process.env.OLLAMA_HOST || "http://127.0.0.1:11434").replace(/\/+$/, "")}/api/generate`, {}, { model: m, prompt, stream: false });
         route = `ollama:${m}`; ans = String(d.response || "").trim();
       } else if (b === "openai_compat") {
-        const u = process.env.TOKEN_SHIELD_OPENAI_URL, m = process.env.TOKEN_SHIELD_OPENAI_MODEL;
-        if (!u || !m) throw new Error("TOKEN_SHIELD_OPENAI_URL/MODEL not set");
-        const hdrs = process.env.TOKEN_SHIELD_OPENAI_API_KEY ? { Authorization: `Bearer ${process.env.TOKEN_SHIELD_OPENAI_API_KEY}` } : {};
+        const u = process.env.BRK_TOKEN_CARRY_OPENAI_URL, m = process.env.BRK_TOKEN_CARRY_OPENAI_MODEL;
+        if (!u || !m) throw new Error("BRK_TOKEN_CARRY_OPENAI_URL/MODEL not set");
+        const hdrs = process.env.BRK_TOKEN_CARRY_OPENAI_API_KEY ? { Authorization: `Bearer ${process.env.BRK_TOKEN_CARRY_OPENAI_API_KEY}` } : {};
         const d = await postJson(`${u.replace(/\/+$/, "")}/chat/completions`, hdrs, { model: m, messages: [{ role: "user", content: prompt }], temperature: 0.1 });
         route = `openai_compat:${m}`; ans = String(d.choices?.[0]?.message?.content || "").trim();
       } else if (b === "anthropic") {
-        const k = process.env.ANTHROPIC_API_KEY, m = process.env.TOKEN_SHIELD_ANTHROPIC_MODEL || "claude-haiku-5-5";
+        const k = process.env.ANTHROPIC_API_KEY, m = process.env.BRK_TOKEN_CARRY_ANTHROPIC_MODEL || "claude-haiku-5-5";
         if (!k) throw new Error("ANTHROPIC_API_KEY not set");
         const d = await postJson("https://api.anthropic.com/v1/messages", { "x-api-key": k, "anthropic-version": "2023-06-01" }, { model: m, max_tokens: 1024, messages: [{ role: "user", content: prompt }] });
         route = `anthropic:${m}`; ans = (d.content || []).filter(c => c.type === "text").map(c => c.text).join("\n").trim();
       } else if (b === "gemini") {
-        const k = process.env.GEMINI_API_KEY, m = process.env.TOKEN_SHIELD_GEMINI_MODEL || "gemini-helium";
+        const k = process.env.GEMINI_API_KEY, m = process.env.BRK_TOKEN_CARRY_GEMINI_MODEL || "gemini-helium";
         if (!k) throw new Error("GEMINI_API_KEY not set");
         const d = await postJson("https://generativelanguage.googleapis.com/v1/interactions", { "x-goog-api-key": k }, { model: m, input: prompt });
         const step = [...(d.steps || [])].reverse().find(s => s.type === "model_output");
@@ -457,7 +457,7 @@ function serveMcp() {
     let msg;
     try { msg = JSON.parse(t); } catch (e) { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: e.message } }) + "\n"); return; }
     const { id, method, params = {} } = msg;
-    if (method === "initialize") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: { protocolVersion: params.protocolVersion || "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "token-shield", version: VERSION, runtime: "node" } } }) + "\n");
+    if (method === "initialize") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: { protocolVersion: params.protocolVersion || "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "brk-token-carry", version: VERSION, runtime: "node" } } }) + "\n");
     else if (method === "notifications/initialized" || method === "notifications/cancelled") return;
     else if (method === "ping") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: {} }) + "\n");
     else if (method === "tools/list") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: { tools: TOOLS } }) + "\n");
@@ -476,7 +476,7 @@ const args = process.argv.slice(2);
 const cmd = args[0] || "help";
 const flagVal = (n, d = "") => { const i = args.indexOf(n); return i >= 0 && i + 1 < args.length ? args[i + 1] : d; };
 if (cmd === "mcp") serveMcp();
-else if (cmd === "version" || cmd === "--version") console.log(`token-shield ${VERSION} (node)`);
+else if (cmd === "version" || cmd === "--version") console.log(`brk-token-carry ${VERSION} (node)`);
 else if (cmd === "stats") console.log(statsSummary(args.includes("--json")));
 else if (cmd === "map") console.log(buildRepoMap(args[1] && !args[1].startsWith("--") ? args[1] : ".", Number(flagVal("--max-files", "80"))));
 else if (cmd === "slice") console.log(readSlice(args[1], args[2] || 1, args[3] || 120, args.includes("--force")));
@@ -497,5 +497,5 @@ else if (cmd === "kb") {
   const text = args.includes("--stdin") ? fs.readFileSync(0, "utf8") : flagVal("--text", "");
   runWorker(args[1], text, flagVal("--file", ""), flagVal("--backend", "auto")).then(r => console.log(`[route=${r.route}]\n${r.result}`)).catch(e => { console.error(e.message); process.exit(1); });
 } else {
-  console.log(`token-shield (Node.js zero-dependency runtime v${VERSION})\nCommands: mcp | map | slice | run | local | kb {brief,save,recall,export,delete} | metrics | stats | version`);
+  console.log(`brk-token-carry (Node.js zero-dependency runtime v${VERSION})\nCommands: mcp | map | slice | run | local | kb {brief,save,recall,export,delete} | metrics | stats | version`);
 }

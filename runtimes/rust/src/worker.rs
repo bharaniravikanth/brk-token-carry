@@ -67,17 +67,17 @@ pub fn run(task: &str, text: &str, file_path: &str, backend: &str, host: &str) -
     for b in order {
         let res = match b {
             "ollama" => {
-                let m = env_or("TOKEN_SHIELD_OLLAMA_MODEL", "qwen2.5:7b");
+                let m = env_or("BRK_TOKEN_CARRY_OLLAMA_MODEL", "qwen2.5:7b");
                 let url = format!("{}/api/generate", env_or("OLLAMA_HOST", "http://127.0.0.1:11434").trim_end_matches('/'));
                 let body = json::obj(vec![("model", Val::Str(m.clone())), ("prompt", Val::Str(prompt.clone())), ("stream", Val::Bool(false))]);
                 post_json(&url, &[], &body).map(|v| (format!("ollama:{m}"), v.str_or("response", "").trim().to_string()))
             }
             "openai_compat" => {
-                let base = env_or("TOKEN_SHIELD_OPENAI_URL", "");
-                let m = env_or("TOKEN_SHIELD_OPENAI_MODEL", "");
-                if base.is_empty() || m.is_empty() { Err("TOKEN_SHIELD_OPENAI_URL/MODEL not set".into()) }
+                let base = env_or("BRK_TOKEN_CARRY_OPENAI_URL", "");
+                let m = env_or("BRK_TOKEN_CARRY_OPENAI_MODEL", "");
+                if base.is_empty() || m.is_empty() { Err("BRK_TOKEN_CARRY_OPENAI_URL/MODEL not set".into()) }
                 else {
-                    let key = env_or("TOKEN_SHIELD_OPENAI_API_KEY", "");
+                    let key = env_or("BRK_TOKEN_CARRY_OPENAI_API_KEY", "");
                     let auth = format!("Bearer {key}");
                     let hdrs: Vec<(&str, &str)> = if key.is_empty() { vec![] } else { vec![("Authorization", &auth)] };
                     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
@@ -90,7 +90,7 @@ pub fn run(task: &str, text: &str, file_path: &str, backend: &str, host: &str) -
             }
             "anthropic" => {
                 let key = env_or("ANTHROPIC_API_KEY", "");
-                let m = env_or("TOKEN_SHIELD_ANTHROPIC_MODEL", "claude-haiku-5-5");
+                let m = env_or("BRK_TOKEN_CARRY_ANTHROPIC_MODEL", "claude-haiku-5-5");
                 if key.is_empty() { Err("ANTHROPIC_API_KEY not set".into()) }
                 else {
                     let body = json::obj(vec![("model", Val::Str(m.clone())), ("max_tokens", Val::Num(1024.0)), ("messages", Val::Arr(vec![json::obj(vec![("role", Val::Str("user".into())), ("content", Val::Str(prompt.clone()))])]))]);
@@ -102,7 +102,7 @@ pub fn run(task: &str, text: &str, file_path: &str, backend: &str, host: &str) -
             }
             "gemini" => {
                 let key = env_or("GEMINI_API_KEY", "");
-                let m = env_or("TOKEN_SHIELD_GEMINI_MODEL", "gemini-helium");
+                let m = env_or("BRK_TOKEN_CARRY_GEMINI_MODEL", "gemini-helium");
                 if key.is_empty() { Err("GEMINI_API_KEY not set".into()) }
                 else {
                     let body = json::obj(vec![("model", Val::Str(m.clone())), ("input", Val::Str(prompt.clone()))]);

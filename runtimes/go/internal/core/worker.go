@@ -61,10 +61,10 @@ func callOllama(prompt, model string) (string, error) {
 
 func callOpenAICompat(prompt, baseURL, model, key string) (string, error) {
 	if baseURL == "" {
-		return "", fmt.Errorf("TOKEN_SHIELD_OPENAI_URL is not set")
+		return "", fmt.Errorf("BRK_TOKEN_CARRY_OPENAI_URL is not set")
 	}
 	if model == "" {
-		return "", fmt.Errorf("TOKEN_SHIELD_OPENAI_MODEL is not set")
+		return "", fmt.Errorf("BRK_TOKEN_CARRY_OPENAI_MODEL is not set")
 	}
 	hdrs := map[string]string{}
 	if key != "" {
@@ -186,19 +186,19 @@ func RunLocalWorker(task, text, filePath, backend, host string) (string, string,
 		)
 		switch b {
 		case "ollama":
-			m := envOr("TOKEN_SHIELD_OLLAMA_MODEL", "qwen2.5:7b")
+			m := envOr("BRK_TOKEN_CARRY_OLLAMA_MODEL", "qwen2.5:7b")
 			ans, err = callOllama(prompt, m)
 			route = "ollama:" + m
 		case "openai_compat":
-			m := envOr("TOKEN_SHIELD_OPENAI_MODEL", "")
-			ans, err = callOpenAICompat(prompt, envOr("TOKEN_SHIELD_OPENAI_URL", ""), m, envOr("TOKEN_SHIELD_OPENAI_API_KEY", ""))
+			m := envOr("BRK_TOKEN_CARRY_OPENAI_MODEL", "")
+			ans, err = callOpenAICompat(prompt, envOr("BRK_TOKEN_CARRY_OPENAI_URL", ""), m, envOr("BRK_TOKEN_CARRY_OPENAI_API_KEY", ""))
 			route = "openai_compat:" + m
 		case "anthropic":
-			m := envOr("TOKEN_SHIELD_ANTHROPIC_MODEL", "claude-haiku-5-5")
+			m := envOr("BRK_TOKEN_CARRY_ANTHROPIC_MODEL", "claude-haiku-5-5")
 			ans, err = callAnthropic(prompt, m)
 			route = "anthropic:" + m
 		case "gemini":
-			m := envOr("TOKEN_SHIELD_GEMINI_MODEL", "gemini-helium")
+			m := envOr("BRK_TOKEN_CARRY_GEMINI_MODEL", "gemini-helium")
 			ans, err = callGemini(prompt, m)
 			route = "gemini:" + m
 		default:
