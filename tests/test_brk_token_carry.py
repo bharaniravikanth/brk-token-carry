@@ -443,10 +443,10 @@ class TestBrkTokenCarry(unittest.TestCase):
         from brk_token_carry import dashboard, knowledge_store
         src = self.tmp_path / "svc.py"
         src.write_text("def run(): return 1\n", encoding="utf-8")
-        knowledge_store.kb_save("svc-arch", "run() returns status code 1.", topic="arch", kind="arch", source_files=[str(src)], tokens_burnt=4000, root=self.tmp_path, scope="repo")
-        knowledge_store.kb_save("global-tip", "Keep logs structured.", topic="standards", kind="fact", tokens_burnt=2000, root=self.tmp_path, scope="global")
+        knowledge_store.kb_save("svc-arch", "run() returns status code 1.", topic="arch", kind="arch", source_files=[str(src)], tokens_burnt=4000, root=self.tmp_path, scope="repo", host="gemini")
+        knowledge_store.kb_save("global-tip", "Keep logs structured.", topic="standards", kind="fact", tokens_burnt=2000, root=self.tmp_path, scope="global", host="gemini")
         # Reusing via kb_brief should credit per-entry tokens_saved_total too
-        knowledge_store.kb_brief(root=self.tmp_path, scope="both", session_id="brief-s1", require_confirm=False)
+        knowledge_store.kb_brief(root=self.tmp_path, scope="both", session_id="brief-s1", host="gemini", require_confirm=False)
         knowledge_store.log_exchange("repo_map", '{"root":"."}', "svc.py (1L)", root=self.tmp_path, scope="repo", host="antigravity")
         src.write_text("def run(): return 2\n", encoding="utf-8")
 
@@ -473,30 +473,47 @@ class TestBrkTokenCarry(unittest.TestCase):
 
     def test_dashboard_sessions_budget_and_html_export(self) -> None:
         from brk_token_carry import dashboard, knowledge_store, telemetry
-        telemetry.record("repo_map", 48000, 1200, host="claude", session_id="claude-a", note="spring-orders")
-        telemetry.record("run_compact", 16000, 800, host="claude", session_id="claude-a", note="mvn test")
+        telemetry.record("repo_map", 48000, 1200, host="gemini", session_id="gemini-a", note="spring-orders")
+        telemetry.record("run_compact", 16000, 800, host="gemini", session_id="gemini-a", note="mvn test")
         telemetry.record("local_worker", 40000, 1000, host="kiro", session_id="kiro-b", note="ollama:qwen2.5:7b")
-        knowledge_store.kb_save("orders-api", "GET /orders returns JSON list", root=self.tmp_path, scope="repo", host="kiro")
+        knowledge_store.kb_save("orders-api", "GET /orders returns JSON list", root=self.tmp_path, scope="repo", host="gemini")
+        knowledge_store.kb_save("kiro-only", "Unrelated host note", root=self.tmp_path, scope="repo", host="kiro")
+        knowledge_store.log_exchange("get_stats", "{}", "stats text here", root=self.tmp_path, scope="repo", host="gemini")
+        knowledge_store.log_exchange("get_stats", "{}", "kiro stats", root=self.tmp_path, scope="repo", host="kiro")
 
         dashboard.save_budget(100_000)
-        snap_a = dashboard.build_snapshot(root=self.tmp_path, session_id="claude-a")
-        self.assertEqual(snap_a["budget"], 100_000)
-        self.assertEqual(snap_a["summary"]["burnt"], 500)
-        self.assertEqual(snap_a["summary"]["available"], 99_500)
-        self.assertEqual(snap_a["summary"]["saved"], 15_500)
-        self.assertEqual(snap_a["kb"]["repo_entries"], 1)
-        self.assertEqual(len(snap_a["sessions"]), 2)
+        with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1", "BRK_TOKEN_CARRY_HOST": ""}, clear=False):
+            # Default view shows ONLY active host (Antigravity / gemini), no kiro garbage!
+            snap_ag = dashboard.build_snapshot(root=self.tmp_path, session_id="all")
+            self.assertEqual(snap_ag["active_host"], "antigravity")
+            self.assertEqual(snap_ag["budget"], 100_000)
+            self.assertEqual(snap_ag["summary"]["query_log_calls"], 1)
+            self.assertEqual([e["key"] for e in snap_ag["kb_explorer"]["entries"]], ["orders-api"])
+            self.assertEqual([s["session_id"] for s in snap_ag["sessions"]], ["gemini-a"])
 
-        txt = dashboard.format_session_metrics_text(snap_a)
-        self.assertIn("Tokens Available : 99,500", txt)
-        self.assertIn("Tokens Burnt     : 500", txt)
-        self.assertIn("Tokens Saved     : 15,500", txt)
+            # Single-session check
+            snap_a = dashboard.build_snapshot(root=self.tmp_path, session_id="gemini-a")
+            self.assertEqual(snap_a["summary"]["burnt"], 500)
+            self.assertEqual(snap_a["summary"]["available"], 99_500)
+            self.assertEqual(snap_a["summary"]["saved"], 15_500)
 
-        html_out = dashboard.export_html(self.tmp_path / "board.html", root=self.tmp_path, session_id="all")
-        html_text = html_out.read_text(encoding="utf-8")
-        self.assertIn("Comfy Token Board", html_text)
-        self.assertIn("claude-a", html_text)
-        self.assertIn("kiro-b", html_text)
+            # Opt-in include_all_hosts shows kiro too
+            snap_all = dashboard.build_snapshot(root=self.tmp_path, session_id="all", include_all_hosts=True)
+            self.assertEqual(len(snap_all["sessions"]), 2)
+            self.assertEqual(len(snap_all["kb_explorer"]["entries"]), 2)
+
+            html_out = dashboard.export_html(self.tmp_path / "board.html", root=self.tmp_path, session_id="all")
+            html_text = html_out.read_text(encoding="utf-8")
+            self.assertIn("Token Board", html_text)
+            self.assertNotIn("comfy", html_text.lower())
+            self.assertNotIn("SAMPLE_PREVIEW", html_text)
+            self.assertNotIn("kiro-b", html_text)
+            self.assertIn("gemini-a", html_text)
+
+            txt = dashboard.format_session_metrics_text(snap_a)
+            self.assertIn("Tokens Available : 99,500", txt)
+            self.assertIn("Tokens Used      : 500", txt)
+            self.assertIn("Tokens Saved     : 15,500", txt)
 
 
 if __name__ == "__main__":

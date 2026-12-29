@@ -115,7 +115,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
 def cmd_ui(args: argparse.Namespace) -> int:
     if args.export:
         out = dashboard.export_html(args.export, root=args.root, session_id=args.session, budget=args.budget)
-        print(f"Exported Comfy Token Board snapshot -> {out}")
+        print(f"Exported Token Board snapshot -> {out}")
         return 0
     dashboard.serve(root=args.root, host=args.bind, port=args.port, budget=args.budget, open_browser=not args.no_open)
     return 0
@@ -294,7 +294,7 @@ def main() -> None:
     pst.add_argument("--json", action="store_true")
     pst.set_defaults(func=cmd_stats)
 
-    pui = sub.add_parser("ui", help="Launch or export the Comfy-style session token dashboard")
+    pui = sub.add_parser("ui", help="Launch or export the local session Token Board")
     pui.add_argument("--root", default=".", help="Project root for KB status")
     pui.add_argument("--bind", default="127.0.0.1")
     pui.add_argument("--port", type=int, default=8765)
