@@ -121,7 +121,7 @@ def main() -> None:
     pl.add_argument("--text", default=None)
     pl.add_argument("--file", default=None)
     pl.add_argument("--stdin", action="store_true")
-    pl.add_argument("--backend", choices=["auto", "ollama", "gemini"], default="auto")
+    pl.add_argument("--backend", choices=["auto", "ollama", "openai_compat", "gemini"], default="auto")
     pl.add_argument("--host", default="cli")
     pl.set_defaults(func=cmd_local)
 

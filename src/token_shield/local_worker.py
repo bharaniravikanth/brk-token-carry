@@ -1,4 +1,8 @@
-"""Tiered cheap worker routing: Ollama (0 cloud tokens) first, Gemini API optional fallback."""
+"""Model-agnostic cheap worker routing:
+1. Local Ollama (0 cloud tokens — Qwen, Llama, Gemma, Inkling, Mistral, etc.)
+2. Any OpenAI-compatible server (LM Studio, llama.cpp, vLLM, OpenRouter, Groq, OpenAI, DeepSeek)
+3. Gemini Interactions API (`gemini-helium` / `gemini-3.5-flash-lite`)
+"""
 
 from __future__ import annotations
 
@@ -12,6 +16,8 @@ from . import telemetry
 
 DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 DEFAULT_OLLAMA_MODEL = os.environ.get("TOKEN_SHIELD_OLLAMA_MODEL", "qwen2.5:7b")
+DEFAULT_OPENAI_URL = os.environ.get("TOKEN_SHIELD_OPENAI_URL", "")
+DEFAULT_OPENAI_MODEL = os.environ.get("TOKEN_SHIELD_OPENAI_MODEL", "")
 DEFAULT_GEMINI_MODEL = os.environ.get("TOKEN_SHIELD_GEMINI_MODEL", "gemini-helium")
 
 
@@ -22,6 +28,27 @@ def _call_ollama(prompt: str, model: str, timeout: int = 90) -> str:
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return str(data.get("response", "")).strip()
+
+
+def _call_openai_compat(prompt: str, base_url: str, model: str, api_key: str = "", timeout: int = 90) -> str:
+    if not base_url:
+        raise RuntimeError("TOKEN_SHIELD_OPENAI_URL is not set.")
+    if not model:
+        raise RuntimeError("TOKEN_SHIELD_OPENAI_MODEL is not set.")
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    body = json.dumps({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.1,
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    choices = data.get("choices") or []
+    return str(choices[0]["message"]["content"]).strip() if choices else ""
 
 
 def _call_gemini(prompt: str, model: str, timeout: int = 60) -> str:
@@ -38,7 +65,6 @@ def _call_gemini(prompt: str, model: str, timeout: int = 60) -> str:
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    # Extract trailing model_output text from Interactions API response
     chunks: list[str] = []
     for step in reversed(data.get("steps", [])):
         if step.get("type") != "model_output":
@@ -58,9 +84,9 @@ def run_local_worker(
     max_input_chars: int = 40000,
     host: str | None = None,
 ) -> dict:
-    """Offload cheap grunt work (summarize, extract JSON, diff triage, commit msg) off frontier tokens.
+    """Offload cheap grunt work off frontier cloud tokens across ANY model backend.
 
-    backend: 'auto' (Ollama -> Gemini fallback), 'ollama', or 'gemini'.
+    backend: 'auto' (ollama -> openai_compat -> gemini), 'ollama', 'openai_compat', or 'gemini'.
     """
     payload = text or ""
     if file_path:
@@ -69,7 +95,7 @@ def run_local_worker(
     trimmed = payload[:max_input_chars]
     prompt = (
         f"Task: {task}\n"
-        "Be concise, factual, and return ONLY the requested answer (no filler).\n\n"
+        "Be ultra-concise and factual. Return ONLY the requested answer (no preamble, no filler).\n\n"
         f"INPUT:\n{trimmed}"
     )
 
@@ -77,16 +103,25 @@ def run_local_worker(
     result = ""
     errors: list[str] = []
 
-    backends = ["ollama", "gemini"] if backend == "auto" else [backend]
+    backends = ["ollama", "openai_compat", "gemini"] if backend == "auto" else [backend]
     for b in backends:
         try:
             if b == "ollama":
-                result = _call_ollama(prompt, DEFAULT_OLLAMA_MODEL)
-                used_route = f"ollama:{DEFAULT_OLLAMA_MODEL}"
+                model = os.environ.get("TOKEN_SHIELD_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+                result = _call_ollama(prompt, model)
+                used_route = f"ollama:{model}"
+                break
+            if b == "openai_compat":
+                url = os.environ.get("TOKEN_SHIELD_OPENAI_URL", DEFAULT_OPENAI_URL)
+                model = os.environ.get("TOKEN_SHIELD_OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
+                key = os.environ.get("TOKEN_SHIELD_OPENAI_API_KEY", "")
+                result = _call_openai_compat(prompt, url, model, api_key=key)
+                used_route = f"openai_compat:{model}"
                 break
             if b == "gemini":
-                result = _call_gemini(prompt, DEFAULT_GEMINI_MODEL)
-                used_route = f"gemini:{DEFAULT_GEMINI_MODEL}"
+                model = os.environ.get("TOKEN_SHIELD_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+                result = _call_gemini(prompt, model)
+                used_route = f"gemini:{model}"
                 break
         except (urllib.error.URLError, TimeoutError, RuntimeError, OSError, json.JSONDecodeError) as e:
             errors.append(f"{b}: {e}")

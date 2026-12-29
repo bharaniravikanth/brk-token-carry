@@ -60,7 +60,7 @@ TOOLS = [
                 "task": {"type": "string", "description": "Short instruction for the worker model."},
                 "text": {"type": "string", "description": "Inline text input (optional if file_path set)."},
                 "file_path": {"type": "string", "description": "Path to file to process."},
-                "backend": {"type": "string", "enum": ["auto", "ollama", "gemini"], "default": "auto"},
+                "backend": {"type": "string", "enum": ["auto", "ollama", "openai_compat", "gemini"], "default": "auto"},
             },
             "required": ["task"],
         },

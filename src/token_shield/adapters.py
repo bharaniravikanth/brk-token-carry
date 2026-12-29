@@ -66,12 +66,14 @@ description: >-
   HANDOFF.md checkpoint.
 ---
 
-# token-shield Workflow
-1. Index first: call `repo_map(root)` to get file -> symbol line numbers without reading bodies.
-2. Read minimally: call `read_slice(path, start_line, end_line)` (SHA-256 cached).
-3. Compact noisy commands: call `run_compact(command)` so raw logs go to `~/.token-shield/logs/`.
-4. Offload grunt work: call `local_worker(task, file_path)` to route via Ollama (`qwen2.5:7b`) or Gemini.
-5. Check savings: call `get_stats()` or run `token-shield stats`.
+# token-shield Workflow (Target: Up to 95%+ Cloud-Token Reduction on Context-Heavy Tasks)
+1. Block noise first: ensure `.claudeignore`/`.geminiignore`/`.copilotignore`/`.kiroignore` exclude media, renders, build artifacts, and secrets.
+2. Index symbols first: call `repo_map(root)` instead of bulk-reading files (up to ~97% smaller).
+3. Read cached slices: call `read_slice(path, start_line, end_line)` — repeated unchanged reads return `UNCHANGED` (~23 tokens).
+4. Compact noisy commands: call `run_compact(command)` so raw logs archive to `~/.token-shield/logs/` and only errors + tail enter context.
+5. Offload grunt work: call `local_worker(task, file_path)` to route via Ollama (`qwen2.5:7b`), any OpenAI-compatible local/fast endpoint (LM Studio, vLLM, llama.cpp, OpenRouter, Groq, DeepSeek, Inkling), or Gemini (`gemini-helium`).
+6. Disable idle MCP servers & reset sessions every ~15-20 turns using a <=40-line `HANDOFF.md`.
+7. Measure real savings: call `get_stats()` or run `token-shield stats`.
 """
 
 HANDOFF_STEERING = """---

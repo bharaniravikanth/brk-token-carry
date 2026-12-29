@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 340" width="980" height="340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif">
+  <rect width="980" height="340" rx="18" fill="#0b1020" stroke="#1e2d4d" stroke-width="2"/>
+  <text x="490" y="42" text-anchor="middle" fill="#f8fafc" font-size="22" font-weight="800">Measured Token Reduction (Est. ~4 chars/token)</text>
+  <text x="490" y="65" text-anchor="middle" fill="#94a3b8" font-size="12.5">Single-call local benchmark on repetitive &amp; symbol-lookup tasks — real savings vary by task</text>
+
+  <!-- Row 1: repo_map -->
+  <text x="36" y="114" fill="#e2e8f0" font-size="14" font-weight="700">1. Codebase Discovery</text>
+  <text x="36" y="132" fill="#94a3b8" font-size="11.5">token-shield repo (full read vs repo_map)</text>
+  <rect x="330" y="96" width="520" height="22" rx="6" fill="#334155"/>
+  <text x="862" y="112" fill="#cbd5e1" font-size="12" font-weight="600">12,015 tok</text>
+  <rect x="330" y="123" width="15" height="22" rx="6" fill="#10b981"/>
+  <text x="355" y="139" fill="#6ee7b7" font-size="12.5" font-weight="700">330 tok  (−97.3%)</text>
+
+  <!-- Row 2: read_slice repeat -->
+  <text x="36" y="190" fill="#e2e8f0" font-size="14" font-weight="700">2. Repeat File Read</text>
+  <text x="36" y="208" fill="#94a3b8" font-size="11.5">200-line file vs SHA-256 cached UNCHANGED</text>
+  <rect x="330" y="172" width="520" height="22" rx="6" fill="#334155"/>
+  <text x="862" y="188" fill="#cbd5e1" font-size="12" font-weight="600">423 tok</text>
+  <rect x="330" y="199" width="30" height="22" rx="6" fill="#22d3ee"/>
+  <text x="370" y="215" fill="#67e8f9" font-size="12.5" font-weight="700">24 tok  (−94.3%)</text>
+
+  <!-- Row 3: run_compact -->
+  <text x="36" y="266" fill="#e2e8f0" font-size="14" font-weight="700">3. Noisy CLI Output</text>
+  <text x="36" y="284" fill="#94a3b8" font-size="11.5">203-line repetitive log vs run_compact</text>
+  <rect x="330" y="248" width="520" height="22" rx="6" fill="#334155"/>
+  <text x="862" y="264" fill="#cbd5e1" font-size="12" font-weight="600">706 tok</text>
+  <rect x="330" y="275" width="30" height="22" rx="6" fill="#34d399"/>
+  <text x="370" y="291" fill="#6ee7b7" font-size="12.5" font-weight="700">40 tok  (−94.3%)</text>
+
+  <!-- Legend -->
+  <rect x="330" y="311" width="12" height="12" rx="3" fill="#334155"/>
+  <text x="348" y="321" fill="#94a3b8" font-size="11.5">Naive full context (100% baseline per row)</text>
+  <rect x="615" y="311" width="12" height="12" rx="3" fill="#10b981"/>
+  <text x="633" y="321" fill="#94a3b8" font-size="11.5">With token-shield (single-call measured)</text>
+</svg>

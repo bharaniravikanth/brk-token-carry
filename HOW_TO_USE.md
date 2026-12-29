@@ -107,6 +107,12 @@ token-shield local "Generate a concise conventional commit message" --stdin --ba
 
 # Force Gemini API fallback (gemini-helium)
 token-shield local "Extract unique error codes as JSON" --file app.log --backend gemini
+
+# Use ANY OpenAI-compatible model (LM Studio, llama.cpp, vLLM, OpenRouter, Groq, OpenAI, DeepSeek, Inkling)
+export TOKEN_SHIELD_OPENAI_URL="http://127.0.0.1:1234/v1"
+export TOKEN_SHIELD_OPENAI_MODEL="your-model-id"
+# export TOKEN_SHIELD_OPENAI_API_KEY="sk-..."   # only for remote APIs
+token-shield local "Summarize this diff in 3 bullets" --stdin --backend openai_compat < diff.txt
 ```
 
 ### Refresh a compact session checkpoint

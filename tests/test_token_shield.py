@@ -122,6 +122,20 @@ class TestTokenShield(unittest.TestCase):
         self.assertEqual(tool_names, ["run_compact", "repo_map", "read_slice", "local_worker", "get_stats"])
         self.assertIn("Total Calls : 1", resps[3]["result"]["content"][0]["text"])
 
+    def test_local_worker_openai_compat_routing(self) -> None:
+        from unittest import mock
+        from token_shield import local_worker, telemetry
+        with (
+            mock.patch.dict(os.environ, {"TOKEN_SHIELD_OPENAI_URL": "http://127.0.0.1:1234/v1", "TOKEN_SHIELD_OPENAI_MODEL": "demo-local"}),
+            mock.patch("token_shield.local_worker._call_openai_compat", return_value="concise summary") as m_call,
+        ):
+            res = local_worker.run_local_worker("summarize", text="x" * 4000, backend="openai_compat", host="copilot")
+        m_call.assert_called_once()
+        self.assertEqual(res["route"], "openai_compat:demo-local")
+        self.assertEqual(res["result"], "concise summary")
+        stats = telemetry.summarize()
+        self.assertGreater(stats["saved_est_tokens"], 900)
+
 
 if __name__ == "__main__":
     unittest.main()
