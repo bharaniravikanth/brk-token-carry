@@ -402,6 +402,24 @@ class TestBrkTokenCarry(unittest.TestCase):
         rows = knowledge_store.get_query_log(root=self.tmp_path, scope="repo", limit=10)
         self.assertEqual({r["tool"] for r in rows}, {"repo_map", "kb_save"})
 
+    def test_antigravity_host_budget_and_override(self) -> None:
+        from brk_token_carry import dashboard
+        with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1", "BRK_TOKEN_CARRY_HOST": "", "BRK_TOKEN_CARRY_BUDGET": ""}, clear=False):
+            snap = dashboard.build_snapshot(root=self.tmp_path)
+            self.assertEqual(snap["budget"], 1_048_576)
+            self.assertEqual(snap["budget_source"], "antigravity")
+        with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "", "ANTIGRAVITY_GEMINI_DIR": "", "BRK_TOKEN_CARRY_HOST": "copilot", "BRK_TOKEN_CARRY_BUDGET": ""}, clear=False):
+            snap_cp = dashboard.build_snapshot(root=self.tmp_path)
+            self.assertEqual(snap_cp["budget"], 128_000)
+            self.assertEqual(snap_cp["budget_source"], "copilot")
+        with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1", "BRK_TOKEN_CARRY_BUDGET": "50000"}, clear=False):
+            snap_env = dashboard.build_snapshot(root=self.tmp_path)
+            self.assertEqual(snap_env["budget"], 50_000)
+            self.assertEqual(snap_env["budget_source"], "env")
+        snap_ov = dashboard.build_snapshot(root=self.tmp_path, budget_override=32_000)
+        self.assertEqual(snap_ov["budget"], 32_000)
+        self.assertEqual(snap_ov["budget_source"], "override")
+
     def test_dashboard_sessions_budget_and_html_export(self) -> None:
         from brk_token_carry import dashboard, knowledge_store, telemetry
         telemetry.record("repo_map", 48000, 1200, host="claude", session_id="claude-a", note="spring-orders")

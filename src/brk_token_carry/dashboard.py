@@ -7,6 +7,7 @@ that works completely offline and polls local telemetry + KB JSON files every 3 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,25 +20,59 @@ BUDGET_FILE_NAME = "ui_budget.json"
 HOST_BUDGET_PRESETS = {
     "default": 200_000,
     "claude": 200_000,
-    "gemini": 1_000_000,
+    "antigravity": 1_048_576,
+    "gemini": 1_048_576,
     "copilot": 128_000,
     "kiro": 200_000,
 }
+
+
+def detect_host(explicit_host: str | None = None) -> str:
+    """Detect active AI host from explicit arg, BRK_TOKEN_CARRY_HOST, or documented host env vars."""
+    if explicit_host and explicit_host.strip():
+        return explicit_host.strip().lower()
+    env_host = os.environ.get("BRK_TOKEN_CARRY_HOST", "").strip().lower()
+    if env_host and env_host != "cli":
+        return env_host
+    if os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("ANTIGRAVITY_GEMINI_DIR"):
+        return "antigravity"
+    if os.environ.get("CLAUDECODE"):
+        return "claude"
+    if os.environ.get("KIRO_SESSION"):
+        return "kiro"
+    return "default"
 
 
 def _budget_file() -> Path:
     return telemetry.STATE_DIR / BUDGET_FILE_NAME
 
 
-def load_budget(default_budget: int = telemetry.DEFAULT_BUDGET) -> dict:
+def load_budget(default_budget: int | None = None, host: str | None = None) -> dict:
+    detected = detect_host(host)
+    env_budget = os.environ.get("BRK_TOKEN_CARRY_BUDGET", "").strip()
+    if default_budget is not None:
+        base_budget, source = max(1, int(default_budget)), "override"
+    elif env_budget.isdigit() and int(env_budget) > 0:
+        base_budget, source = int(env_budget), "env"
+    else:
+        base_budget = HOST_BUDGET_PRESETS.get(detected, telemetry.DEFAULT_BUDGET)
+        source = detected if detected in HOST_BUDGET_PRESETS else "default"
+
     bf = _budget_file()
-    data = {"default": max(1, int(default_budget)), "presets": dict(HOST_BUDGET_PRESETS)}
+    data = {
+        "default": base_budget,
+        "source": source,
+        "host": detected,
+        "presets": dict(HOST_BUDGET_PRESETS),
+    }
     if bf.exists():
         try:
             saved = json.loads(bf.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
-                if int(saved.get("default", 0)) > 0:
-                    data["default"] = int(saved["default"])
+                if default_budget is None and not (env_budget.isdigit() and int(env_budget) > 0):
+                    if int(saved.get("default", 0)) > 0:
+                        data["default"] = int(saved["default"])
+                        data["source"] = "saved"
                 if isinstance(saved.get("presets"), dict):
                     data["presets"].update(saved["presets"])
         except (OSError, ValueError, json.JSONDecodeError):
@@ -64,7 +99,10 @@ def build_snapshot(
 ) -> dict:
     """Build complete dashboard payload for a chosen session (or all sessions combined)."""
     budget_cfg = load_budget()
-    budget = max(1, int(budget_override)) if budget_override else int(budget_cfg["default"])
+    if budget_override:
+        budget, budget_source = max(1, int(budget_override)), "override"
+    else:
+        budget, budget_source = int(budget_cfg["default"]), str(budget_cfg.get("source", "default"))
     grouped = telemetry.group_sessions(budget=budget)
     sessions = grouped["sessions"]
     events = grouped["events"]
@@ -119,6 +157,7 @@ def build_snapshot(
         "project": base.name,
         "selected_session": selected_id,
         "budget": budget,
+        "budget_source": budget_source,
         "presets": budget_cfg["presets"],
         "summary": {
             "available": available_tok,
@@ -327,9 +366,9 @@ HTML_TEMPLATE = r"""<!doctype html>
     <div class="controls">
       <select id="sessionSelect" title="Select session"></select>
       <select id="presetSelect" title="Model context budget preset">
+        <option value="1048576">Antigravity / Gemini (1,048,576)</option>
         <option value="200000">Claude / Kiro (200K)</option>
         <option value="128000">Copilot (128K)</option>
-        <option value="1000000">Gemini (1M)</option>
         <option value="custom">Custom budget</option>
       </select>
       <input id="budgetInput" type="number" min="1000" step="1000" style="width:108px;" title="Session token budget" />
@@ -494,11 +533,12 @@ function drawWires() {
 function render(data) {
   const s = data.summary;
   const kb = data.kb;
-  el("projectLabel").textContent = `project: ${data.project} · budget: ${fmt(data.budget)} tok`;
+  const srcTag = data.budget_source ? ` (${data.budget_source})` : "";
+  el("projectLabel").textContent = `project: ${data.project} · budget: ${fmt(data.budget)} tok${srcTag}`;
   el("previewBadge").style.display = state.demo ? "inline-flex" : "none";
   el("budgetInput").value = data.budget;
   const pSel = el("presetSelect");
-  pSel.value = ["200000", "128000", "1000000"].includes(String(data.budget)) ? String(data.budget) : "custom";
+  pSel.value = ["200000", "128000", "1048576"].includes(String(data.budget)) ? String(data.budget) : "custom";
 
   // Session dropdown + clickable chips
   const sel = el("sessionSelect");
@@ -691,6 +731,10 @@ def serve(
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
+                return
             if parsed.path in ("/", "/index.html"):
                 self._send(200, render_html().encode("utf-8"), "text/html; charset=utf-8")
                 return
