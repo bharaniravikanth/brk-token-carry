@@ -2,7 +2,7 @@
 
 I got tired of watching Claude Code, Gemini, Copilot, and Kiro re-read the same files, dump 500-line Maven/test logs into chat, and forget everything I just spent tokens teaching them the moment I opened a new session.
 
-So I wrote a small local MCP server and CLI to sit in between. No pip packages, no Maven dependencies, no npm installs, no Go modules, no Rust crates. You can run it on **Python, Java 21, Go, or Rust**, and all four read and write the exact same local files.
+So I wrote a small local MCP server and CLI to sit in between. No pip packages, no Maven dependencies, no npm installs, no Go modules, no Rust crates, no Ruby gems. You can run it on **Python, Java 21, Go, Rust, Node.js, or Ruby**, and all six read and write the exact same local files.
 
 <p align="center">
   <img src="assets/token-shield-architecture.svg" alt="token-shield Architecture Diagram" width="100%" />
@@ -44,6 +44,8 @@ Token counts in `telemetry.jsonl` use a rough `~4 chars/token` estimate. Always 
 | **Java 21+** | `runtimes/java/` | `token-shield.jar` (42 KB) | ~28 ms | `javac` + `jar` (no Maven needed) |
 | **Go 1.22+** | `runtimes/go/` | `bin/token-shield` (9.6 MB) | ~4.8 ms | zero `require` lines |
 | **Rust 1.78+** | `runtimes/rust/` | `bin/token-shield` (868 KB) | ~2.5 ms | zero crates |
+| **Node.js 18+** | `runtimes/node/` | `token-shield.mjs` | single file | zero npm packages |
+| **Ruby 2.6+** | `runtimes/ruby/` | `token_shield.rb` | single file | zero gems |
 
 > Small caveat for Rust: Rust's `std` doesn't include TLS. Local Ollama and local OpenAI-compatible servers talk straight over `TcpStream`. If you point Rust's `local_worker` at an `https://` API (Anthropic, Gemini, OpenRouter), it shells out to the OS `curl` binary. Python, Java, and Go handle HTTPS in-process.
 
@@ -107,7 +109,7 @@ When you pass `--backend auto`, it tries backends in this order:
 | `token-shield kb export [--scope both]` | `kb_export` | Prints a Markdown card you can paste into any non-MCP chat |
 | `token-shield kb delete <key>` | `kb_delete` | Removes an old note |
 | `token-shield run -- <cmd>` | `run_compact` | Saves full stdout/stderr to disk; returns exit code, errors, and tail |
-| `token-shield map [dir]` | `repo_map` | Lists files, line counts, and top symbols (Python, Java/Spring, Kotlin, Go, Rust, JS/TS, C/C++) |
+| `token-shield map [dir]` | `repo_map` | Lists files, line counts, and top symbols across 24+ extensions (Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, C/C++) |
 | `token-shield slice <file> [start] [end]` | `read_slice` | Reads a line range; returns `UNCHANGED` if that exact slice is already cached |
 | `token-shield local "<task>" --file <p>` | `local_worker` | Hands log summaries, commit drafts, or JSON extraction to a cheaper/local model |
 | `token-shield ui [--port 8765] [--export board.html]` | `session_metrics` | Comfy-style local node board (or chat readout) for **Tokens Available**, **Burnt**, and **Saved** per session |

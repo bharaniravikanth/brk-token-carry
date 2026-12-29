@@ -64,7 +64,13 @@ class TestTokenShield(unittest.TestCase):
 
     def test_runtime_switching_java_go_rust(self) -> None:
         from token_shield.adapters import init_workspace, install_global
-        for rt, marker in [("java", "token-shield.jar"), ("go", "runtimes/go/bin/token-shield"), ("rust", "runtimes/rust/bin/token-shield")]:
+        for rt, marker in [
+            ("java", "token-shield.jar"),
+            ("go", "runtimes/go/bin/token-shield"),
+            ("rust", "runtimes/rust/bin/token-shield"),
+            ("node", "token-shield.mjs"),
+            ("ruby", "token_shield.rb"),
+        ]:
             out = self.tmp_path / f"proj_{rt}"
             res = init_workspace(out, hosts=["claude", "kiro", "copilot"], runtime=rt)
             self.assertEqual(res["runtime"], rt)
@@ -75,6 +81,18 @@ class TestTokenShield(unittest.TestCase):
             self.assertEqual(g["runtime"], rt)
             kiro_mcp = json.loads((self.tmp_path / f"home_{rt}" / ".kiro" / "settings" / "mcp.json").read_text(encoding="utf-8"))
             self.assertIn(marker, json.dumps(kiro_mcp))
+
+    def test_repo_map_polyglot_extensions(self) -> None:
+        from token_shield.repo_map import build_repo_map
+        (self.tmp_path / "App.cs").write_text("public class OrderService {}\n", encoding="utf-8")
+        (self.tmp_path / "schema.sql").write_text("CREATE TABLE invoices (id INT);\n", encoding="utf-8")
+        (self.tmp_path / "infra.tf").write_text('resource "aws_s3_bucket" "logs" {}\n', encoding="utf-8")
+        (self.tmp_path / "View.swift").write_text("public struct ContentView {}\n", encoding="utf-8")
+        (self.tmp_path / "Api.php").write_text("class UserController {}\n", encoding="utf-8")
+        (self.tmp_path / "worker.rb").write_text("module Jobs\n  def run_now; end\nend\n", encoding="utf-8")
+        m = build_repo_map(self.tmp_path)
+        for expected in ["OrderService", "invoices", "aws_s3_bucket.logs", "ContentView", "UserController", "Jobs"]:
+            self.assertIn(expected, m)
 
     def test_slice_cache_hit(self) -> None:
         from token_shield.slice_cache import read_slice

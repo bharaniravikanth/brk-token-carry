@@ -29,7 +29,7 @@ token-shield install-global --hosts all --runtime python --dry-run
 token-shield install-global --hosts all --runtime python
 ```
 
-Swap `--runtime python` for `java`, `go`, or `rust` after building that runtime.
+Swap `--runtime python` for `java`, `go`, `rust`, `node`, or `ruby`.
 
 Existing files are never wiped. Before editing an existing JSON or Markdown file, `install-global` saves a copy ending in `.token-shield.bak`, keeps all your other MCP servers untouched, and writes rules inside `<!-- token-shield:start -->` / `<!-- token-shield:end -->` markers so re-running doesn't duplicate text.
 

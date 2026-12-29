@@ -1,17 +1,21 @@
-# Installing and configuring Python, Java 21, Go, and Rust
+# Installing and configuring Python, Java 21, Go, Rust, Node.js, and Ruby
 
-All four runtimes in this repo expose the exact same 10 MCP tools over stdio JSON-RPC 2.0 and share the exact same files: `.token-shield/kb.json`, `~/.token-shield/global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, and `logs/`.
+All six runtimes in this repo expose the exact same 10 core MCP tools over stdio JSON-RPC 2.0 and share the exact same files: `.token-shield/kb.json`, `~/.token-shield/global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, and `logs/`. Python, Node.js, and Ruby also expose `session_metrics`, and Python serves the live Comfy-style `token-shield ui` dashboard (which reads sessions from all six runtimes).
 
-You can pick one runtime for everything, or run Java in Kiro, Rust in Copilot, Go in Claude Code, and Python in Antigravity. They won't step on each other.
+You can pick one runtime for everything, or mix them across editors — they won't step on each other.
 
 ## 1. Which one should you pick?
 
 | Runtime | Artifact | Warm startup (M3 Pro) | External deps | HTTPS worker call | Good fit |
 | --- | --- | --- | --- | --- | --- |
-| **Python 3.10+** | editable pkg | ~61 ms | none | built-in `urllib` | Easiest to tweak; includes `init` and `install-global` |
+| **Python 3.10+** | editable pkg | ~61 ms | none | built-in `urllib` | Easiest to tweak; includes `init`, `install-global`, and `ui` |
 | **Java 21+** | `token-shield.jar` (42 KB) | ~28 ms | none (`javac` + `jar`) | built-in `HttpClient` | Java/Spring shops where Python isn't allowed |
 | **Go 1.22+** | `bin/token-shield` (9.6 MB) | ~4.8 ms | none | built-in `net/http` | One static binary you can copy onto any box |
 | **Rust 1.78+** | `bin/token-shield` (868 KB) | ~2.5 ms | none | `TcpStream` (HTTP) / `curl` (HTTPS) | Tiny native binary and fastest startup |
+| **Node.js 18+** | `runtimes/node/token-shield.mjs` | ~62 ms | none | built-in `node:https` | Zero-build single file for JS/TS teams (includes `session_metrics`) |
+| **Ruby 2.6+** | `runtimes/ruby/token_shield.rb` | ~67 ms | none | built-in `net/http` | Zero-gem single file; works on stock macOS Ruby (includes `session_metrics`) |
+
+`repo_map` covers 24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, and C/C++. (If you want a **C#, PHP, or Swift** MCP runtime later, implement the same 10-tool stdio JSON-RPC contract against `~/.token-shield/` — everything stays compatible.)
 
 Why Rust calls `curl` for HTTPS: Rust's standard library does not ship TLS, and I wanted zero crates.io downloads so `./runtimes/rust/build.sh` works offline. Local Ollama and local OpenAI-compatible servers use plain `TcpStream` with no external tools. Only remote `https://` API calls invoke `curl` (already installed on macOS, Linux, and Windows 10/11).
 
@@ -23,6 +27,8 @@ brew install python@3.12     # if not already present
 brew install openjdk@21      # keg-only on Homebrew — add PATH below
 brew install go
 brew install rust
+brew install node
+# Ruby is preinstalled on macOS (/usr/bin/ruby)
 
 # Put Homebrew Java 21 on your PATH
 echo 'export PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH"' >> ~/.zshrc
@@ -32,7 +38,7 @@ source ~/.zshrc
 ### Linux (Debian / Ubuntu)
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-pip openjdk-21-jdk golang-go cargo rustc curl
+sudo apt install -y python3 python3-pip openjdk-21-jdk golang-go cargo rustc nodejs ruby curl
 ```
 If your distro packages an older Go or Rust, grab the current tarball from [go.dev/dl](https://go.dev/dl/) or install via [rustup.rs](https://rustup.rs).
 
@@ -42,6 +48,8 @@ winget install Python.Python.3.12
 winget install EclipseAdoptium.Temurin.21.JDK
 winget install GoLang.Go
 winget install Rustlang.Rustup
+winget install OpenJS.NodeJS.LTS
+winget install RubyInstallerTeam.Ruby.3.3
 ```
 
 ### Sanity check
@@ -92,6 +100,12 @@ cd runtimes\go
 go build -o bin\token-shield.exe ./cmd/token-shield
 ```
 
+### Node.js & Ruby (no build step)
+```bash
+node runtimes/node/token-shield.mjs version
+ruby runtimes/ruby/token_shield.rb version
+```
+
 ### Rust
 ```bash
 chmod +x runtimes/rust/build.sh
@@ -113,6 +127,8 @@ token-shield install-global --hosts all --runtime java
 # Switch anytime:
 token-shield install-global --hosts all --runtime go
 token-shield install-global --hosts all --runtime rust
+token-shield install-global --hosts all --runtime node
+token-shield install-global --hosts all --runtime ruby
 token-shield install-global --hosts all --runtime python
 
 # Or per-repo only:
@@ -163,6 +179,24 @@ If you prefer editing your config by hand, replace `/ABS/PATH/TO/token-shield` w
   "command": "/ABS/PATH/TO/token-shield/runtimes/rust/bin/token-shield",
   "args": ["mcp"],
   "env": { "TOKEN_SHIELD_HOST": "copilot" }
+}
+```
+
+**Node.js**
+```json
+{
+  "command": "node",
+  "args": ["/ABS/PATH/TO/token-shield/runtimes/node/token-shield.mjs", "mcp"],
+  "env": { "TOKEN_SHIELD_HOST": "copilot" }
+}
+```
+
+**Ruby**
+```json
+{
+  "command": "ruby",
+  "args": ["/ABS/PATH/TO/token-shield/runtimes/ruby/token_shield.rb", "mcp"],
+  "env": { "TOKEN_SHIELD_HOST": "claude" }
 }
 ```
 

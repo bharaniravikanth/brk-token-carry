@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 ALL_HOSTS = ("claude", "gemini", "copilot", "kiro")
-ALL_RUNTIMES = ("python", "java", "go", "rust")
+ALL_RUNTIMES = ("python", "java", "go", "rust", "node", "ruby")
 BLOCK_START = "<!-- token-shield:start -->"
 BLOCK_END = "<!-- token-shield:end -->"
 
@@ -151,6 +151,12 @@ def _mcp_entry(host: str, runtime: str, python_exe: str, src_path: str) -> dict:
     if runtime == "rust":
         bin_path = repo / "runtimes" / "rust" / "bin" / ("token-shield.exe" if sys.platform.startswith("win") else "token-shield")
         return {"command": str(bin_path), "args": ["mcp"], "env": env}
+    if runtime == "node":
+        script = repo / "runtimes" / "node" / "token-shield.mjs"
+        return {"command": shutil.which("node") or "node", "args": [str(script), "mcp"], "env": env}
+    if runtime == "ruby":
+        script = repo / "runtimes" / "ruby" / "token_shield.rb"
+        return {"command": shutil.which("ruby") or "ruby", "args": [str(script), "mcp"], "env": env}
     return {
         "command": python_exe,
         "args": ["-m", "token_shield.mcp_server"],

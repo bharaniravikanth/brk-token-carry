@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "token-shield"
-version = "1.2.0"
-description = "Zero-dependency multi-runtime (Python, Java 21, Go, Rust) MCP server & CLI that cuts up to 95%+ of wasted cloud tokens and shares a persistent Knowledge Base across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro."
+version = "1.3.0"
+description = "Zero-dependency MCP server & CLI (Python, Java 21, Go, Rust, Node.js, Ruby) with 24+ repo_map extensions, Comfy-style session token UI, and shared cross-session KB."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

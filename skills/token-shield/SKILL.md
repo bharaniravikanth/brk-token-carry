@@ -24,10 +24,14 @@ Keep context small and don't re-learn the same codebase twice.
 9. Run `session_metrics(budget=200000, session_id="all")` in chat — or run `token-shield ui` (or `token-shield ui --export board.html`) — to open the Comfy-style node board showing **Tokens Available**, **Tokens Burnt**, and **Tokens Saved** per session.
 10. Run `get_stats()` anytime for cumulative tool and host totals.
 
-## Runtimes (all share the same 10 tools & state files)
-- **Python 3.10+:** `python3 -m token_shield.mcp_server`
-- **Java 21+:** `java -jar runtimes/java/build/token-shield.jar mcp`
-- **Go 1.22+:** `runtimes/go/bin/token-shield mcp`
-- **Rust 1.78+:** `runtimes/rust/bin/token-shield mcp`
+## Runtimes (all share the same core tools & state files)
+- **Python 3.10+:** `python3 -m token_shield.mcp_server` *(11 tools + `token-shield ui`)*
+- **Java 21+:** `java -jar runtimes/java/build/token-shield.jar mcp` *(10 tools)*
+- **Go 1.22+:** `runtimes/go/bin/token-shield mcp` *(10 tools)*
+- **Rust 1.78+:** `runtimes/rust/bin/token-shield mcp` *(10 tools)*
+- **Node.js 18+:** `node runtimes/node/token-shield.mjs mcp` *(11 tools incl. `session_metrics`)*
+- **Ruby 2.6+:** `ruby runtimes/ruby/token_shield.rb mcp` *(11 tools incl. `session_metrics`)*
 
-Switch runtimes anytime: `token-shield install-global --hosts all --runtime <python|java|go|rust>`.
+`repo_map` indexes 24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, and C/C++.
+
+Switch runtimes anytime: `token-shield install-global --hosts all --runtime <python|java|go|rust|node|ruby>`.
