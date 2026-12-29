@@ -1,6 +1,9 @@
 package brktokencarry;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,55 +17,106 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Shared repo + global persistent Knowledge Base matching Python kb.json schema v2. */
+/** Shared SQLite (WAL + FTS5) Knowledge Base via system `sqlite3` CLI — zero JAR deps, safe hex-escaped SQL. */
 public final class KnowledgeStore {
     private static final Set<String> KINDS = Set.of("fact", "arch", "gotcha", "command");
     private static final Map<String, Integer> KIND_ORDER = Map.of("arch", 0, "command", 1, "gotcha", 2, "fact", 3);
+    private static final String SCHEMA_SQL = """
+        PRAGMA journal_mode=WAL;
+        PRAGMA busy_timeout=5000;
+        CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS entries (
+            id TEXT NOT NULL, key TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'repo',
+            topic TEXT NOT NULL DEFAULT 'general', kind TEXT NOT NULL DEFAULT 'fact',
+            summary TEXT NOT NULL, source_files_json TEXT NOT NULL DEFAULT '[]',
+            file_hashes_json TEXT NOT NULL DEFAULT '{}', created_by_host TEXT NOT NULL DEFAULT '',
+            updated_by_host TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+            hits INTEGER NOT NULL DEFAULT 0, tokens_burnt_origin INTEGER NOT NULL DEFAULT 0,
+            tokens_saved_total INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS session_confirmations (
+            session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
+        CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+            INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+        END;
+        CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+            INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+        END;
+        CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
+            INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+            INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+        END;
+        INSERT OR IGNORE INTO meta(k, v) VALUES('schema_version', '3');
+        INSERT OR IGNORE INTO meta(k, v) VALUES('total_origin_tokens_invested', '0');
+        INSERT OR IGNORE INTO meta(k, v) VALUES('total_carry_forward_tokens_saved', '0');
+        """;
 
     private KnowledgeStore() {}
 
     public static Path kbPath(Path base, String scope) {
-        return "global".equals(scope) ? Core.stateDir().resolve("global_kb.json") : base.resolve(".brk-token-carry").resolve("kb.json");
+        return "global".equals(scope)
+            ? Core.stateDir().resolve("global_kb.db")
+            : base.resolve(".brk-token-carry").resolve("kb.db");
     }
 
-    private static Map<String, Object> emptyKb(String label, String scope) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("schema_version", 2);
-        m.put("scope", scope);
-        m.put("project", label);
-        m.put("updated_at", Core.nowIso());
-        m.put("total_origin_tokens_invested", 0L);
-        m.put("total_carry_forward_tokens_saved", 0L);
-        m.put("entries", new ArrayList<>());
-        return m;
+    private static String sqlText(String s) {
+        byte[] b = (s == null ? "" : s).getBytes(StandardCharsets.UTF_8);
+        if (b.length == 0) return "''";
+        StringBuilder sb = new StringBuilder("CAST(X'");
+        for (byte x : b) sb.append(String.format("%02x", x & 0xff));
+        sb.append("' AS TEXT)");
+        return sb.toString();
     }
 
-    public static Map<String, Object> loadKb(Path base, String scope) {
-        String sc = "global".equals(scope) ? "global" : "repo";
-        String label = "global".equals(sc) ? "GLOBAL" : (base.getFileName() == null ? "repo" : base.getFileName().toString());
-        Path kp = kbPath(base, sc);
-        if (!Files.exists(kp)) return emptyKb(label, sc);
+    private static String activeSessionId(String host) {
+        String env = System.getenv("BRK_TOKEN_CARRY_SESSION");
+        if (env != null && !env.isBlank()) return env.trim();
+        return Core.hostTag(host) + "-" + Core.nowIso().substring(0, 10).replace("-", "");
+    }
+
+    private static String runSql(Path db, String sql, boolean jsonMode) {
         try {
-            Map<String, Object> d = Json.asObject(Json.parse(Files.readString(kp, StandardCharsets.UTF_8)));
-            if (!d.containsKey("entries")) return emptyKb(label, sc);
-            return d;
-        } catch (Exception e) {
-            return emptyKb(label, sc);
+            Files.createDirectories(db.getParent());
+            List<String> cmd = jsonMode
+                ? List.of("sqlite3", "-bail", "-json", db.toString())
+                : List.of("sqlite3", "-bail", db.toString());
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            try (OutputStream os = p.getOutputStream()) {
+                os.write((sql + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream in = p.getInputStream()) { in.transferTo(baos); }
+            int code = p.waitFor();
+            String out = baos.toString(StandardCharsets.UTF_8).trim();
+            if (code != 0) throw new RuntimeException("sqlite3 error (" + code + "): " + out);
+            return out;
+        } catch (IOException | InterruptedException e) {
+            throw new RuntimeException("sqlite3 failed on " + db + ": " + e.getMessage(), e);
         }
     }
 
-    public static Path saveKb(Map<String, Object> data, Path base, String scope) {
-        String sc = "global".equals(scope) ? "global" : "repo";
-        Path kp = kbPath(base, sc);
-        try {
-            Files.createDirectories(kp.getParent());
-            data.put("scope", sc);
-            data.put("updated_at", Core.nowIso());
-            Files.writeString(kp, Json.stringifyPretty(data) + "\n", StandardCharsets.UTF_8);
-            return kp;
-        } catch (IOException e) {
-            throw new RuntimeException("Cannot write KB: " + kp, e);
-        }
+    private static void ensureDb(Path db) {
+        runSql(db, SCHEMA_SQL, false);
+    }
+
+    private static List<Map<String, Object>> queryRows(Path db, String selectSql) {
+        ensureDb(db);
+        String out = runSql(db, selectSql, true);
+        if (out.isBlank()) return List.of();
+        int idx = out.indexOf('[');
+        if (idx < 0) return List.of();
+        List<Map<String, Object>> res = new ArrayList<>();
+        for (Object o : Json.asArray(Json.parse(out.substring(idx)))) res.add(Json.asObject(o));
+        return res;
+    }
+
+    private static String getMeta(Path db, String key, String def) {
+        List<Map<String, Object>> rows = queryRows(db, "SELECT v FROM meta WHERE k=" + sqlText(key) + ";");
+        return rows.isEmpty() ? def : Json.asString(rows.get(0).get("v"), def);
     }
 
     private static String fileHash(Path base, String relOrAbs) {
@@ -76,8 +130,8 @@ public final class KnowledgeStore {
         }
     }
 
-    private static String entryStatus(Path base, Map<String, Object> entry, List<String> staleOut) {
-        Map<String, Object> fh = Json.asObject(entry.get("file_hashes"));
+    private static String entryStatus(Path base, Map<String, Object> row, List<String> staleOut) {
+        Map<String, Object> fh = Json.asObject(Json.parse(Json.asString(row.get("file_hashes_json"), "{}")));
         if (fh.isEmpty()) return "FRESH";
         for (Map.Entry<String, Object> e : fh.entrySet()) {
             String cur = fileHash(base, e.getKey());
@@ -89,13 +143,19 @@ public final class KnowledgeStore {
         return staleOut.isEmpty() ? "FRESH" : "STALE";
     }
 
+    private record Scoped(String scope, Map<String, Object> row) {}
+
     public static Map<String, Object> save(
         String key, String summary, String topic, String kind, List<String> sourceFiles,
         int tokensBurnt, String root, String scope, String host
     ) {
         String sc = "global".equals(scope) ? "global" : "repo";
         Path base = Paths.get(root == null || root.isBlank() ? "." : root).toAbsolutePath().normalize();
+        Path db = kbPath(base, sc);
+        ensureDb(db);
+
         String normKind = KINDS.contains(kind) ? kind : "fact";
+        String normTopic = (topic == null || topic.isBlank()) ? "general" : topic.trim();
         String cleanSum = summary.trim().replaceAll("\\s+", " ");
         if (cleanSum.length() > 360) cleanSum = cleanSum.substring(0, 360);
         String cleanKey = key.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._:-]+", "-").replaceAll("^-+|-+$", "");
@@ -112,59 +172,42 @@ public final class KnowledgeStore {
                 if (h != null) fhashes.put(rel, h);
             }
         }
-
-        Map<String, Object> data = loadKb(base, sc);
-        List<Object> entries = Json.asArray(data.get("entries"));
-        Map<String, Object> existing = null;
-        for (Object o : entries) {
-            Map<String, Object> em = Json.asObject(o);
-            if (cleanKey.equals(em.get("key"))) { existing = em; break; }
-        }
-        long originTok = Math.max(0, tokensBurnt);
-        String action;
-        Map<String, Object> entry;
-        if (existing != null) {
-            existing.put("topic", (topic == null || topic.isBlank()) ? "general" : topic.trim());
-            existing.put("kind", normKind);
-            existing.put("summary", cleanSum);
-            existing.put("source_files", rels);
-            existing.put("file_hashes", fhashes);
-            existing.put("updated_at", Core.nowIso());
-            existing.put("updated_by_host", Core.hostTag(host));
-            existing.put("scope", sc);
-            if (originTok > 0) {
-                long prev = Json.asLong(existing.get("tokens_burnt_origin"), 0);
-                existing.put("tokens_burnt_origin", Math.max(prev, originTok));
-                data.put("total_origin_tokens_invested", Json.asLong(data.get("total_origin_tokens_invested"), 0) + Math.max(0, originTok - prev));
-            }
-            entry = existing;
+        List<Map<String, Object>> ex = queryRows(db, "SELECT id, tokens_burnt_origin FROM entries WHERE key=" + sqlText(cleanKey) + ";");
+        long origin = Math.max(0, tokensBurnt);
+        String now = Core.nowIso();
+        String htag = Core.hostTag(host);
+        String action, eid;
+        if (!ex.isEmpty()) {
+            eid = Json.asString(ex.get(0).get("id"), "kb_001");
+            long prev = Json.asLong(ex.get(0).get("tokens_burnt_origin"), 0);
+            long newOrig = Math.max(prev, origin);
+            long curTot = Long.parseLong(getMeta(db, "total_origin_tokens_invested", "0"));
+            String sql = "UPDATE entries SET topic=" + sqlText(normTopic) + ", kind=" + sqlText(normKind)
+                + ", summary=" + sqlText(cleanSum) + ", source_files_json=" + sqlText(Json.stringify(rels))
+                + ", file_hashes_json=" + sqlText(Json.stringify(fhashes)) + ", updated_by_host=" + sqlText(htag)
+                + ", updated_at=" + sqlText(now) + ", scope=" + sqlText(sc) + ", tokens_burnt_origin=" + newOrig
+                + " WHERE key=" + sqlText(cleanKey) + ";"
+                + " INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested'," + sqlText(String.valueOf(curTot + Math.max(0, newOrig - prev))) + ");"
+                + " INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at'," + sqlText(now) + ");";
+            runSql(db, sql, false);
             action = "updated";
         } else {
-            entry = new LinkedHashMap<>();
-            entry.put("id", ("global".equals(sc) ? "gkb_" : "kb_") + String.format("%03d", entries.size() + 1));
-            entry.put("key", cleanKey);
-            entry.put("scope", sc);
-            entry.put("topic", (topic == null || topic.isBlank()) ? "general" : topic.trim());
-            entry.put("kind", normKind);
-            entry.put("summary", cleanSum);
-            entry.put("source_files", rels);
-            entry.put("file_hashes", fhashes);
-            entry.put("created_by_host", Core.hostTag(host));
-            entry.put("updated_at", Core.nowIso());
-            entry.put("hits", 0L);
-            entry.put("tokens_burnt_origin", originTok);
-            entry.put("tokens_saved_total", 0L);
-            entries.add(entry);
-            data.put("entries", entries);
-            data.put("total_origin_tokens_invested", Json.asLong(data.get("total_origin_tokens_invested"), 0) + originTok);
+            long cnt = Json.asLong(queryRows(db, "SELECT COUNT(*) AS c FROM entries;").get(0).get("c"), 0);
+            eid = ("global".equals(sc) ? "gkb_" : "kb_") + String.format("%03d", cnt + 1);
+            long curTot = Long.parseLong(getMeta(db, "total_origin_tokens_invested", "0"));
+            String sql = "INSERT INTO entries(id,key,scope,topic,kind,summary,source_files_json,file_hashes_json,created_by_host,updated_by_host,updated_at,hits,tokens_burnt_origin,tokens_saved_total) VALUES("
+                + sqlText(eid) + "," + sqlText(cleanKey) + "," + sqlText(sc) + "," + sqlText(normTopic) + "," + sqlText(normKind) + "," + sqlText(cleanSum)
+                + "," + sqlText(Json.stringify(rels)) + "," + sqlText(Json.stringify(fhashes)) + "," + sqlText(htag) + "," + sqlText(htag) + "," + sqlText(now) + ",0," + origin + ",0);"
+                + " INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested'," + sqlText(String.valueOf(curTot + origin)) + ");"
+                + " INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at'," + sqlText(now) + ");";
+            runSql(db, sql, false);
             action = "saved";
         }
-        Path kp = saveKb(data, base, sc);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("action", action);
         out.put("scope", sc);
-        out.put("entry", entry);
-        out.put("kb_path", kp.toString());
+        out.put("entry", Map.of("id", eid, "key", cleanKey));
+        out.put("kb_path", db.toString());
         return out;
     }
 
@@ -173,34 +216,39 @@ public final class KnowledgeStore {
         List<String> scopes = "both".equals(scope) ? List.of("repo", "global") : List.of("global".equals(scope) ? "global" : "repo");
         boolean removed = false;
         for (String sc : scopes) {
-            Map<String, Object> data = loadKb(base, sc);
-            List<Object> entries = Json.asArray(data.get("entries"));
-            int before = entries.size();
-            entries.removeIf(o -> {
-                Map<String, Object> m = Json.asObject(o);
-                return keyOrId.equals(m.get("key")) || keyOrId.equals(m.get("id"));
-            });
-            if (entries.size() < before) {
-                data.put("entries", entries);
-                saveKb(data, base, sc);
-                removed = true;
-            }
+            Path db = kbPath(base, sc);
+            if (!Files.exists(db)) continue;
+            long before = Json.asLong(queryRows(db, "SELECT COUNT(*) AS c FROM entries;").get(0).get("c"), 0);
+            runSql(db, "DELETE FROM entries WHERE key=" + sqlText(keyOrId) + " OR id=" + sqlText(keyOrId) + ";", false);
+            long after = Json.asLong(queryRows(db, "SELECT COUNT(*) AS c FROM entries;").get(0).get("c"), 0);
+            if (after < before) removed = true;
         }
         return removed;
     }
 
-    private record Scoped(String scope, Map<String, Object> entry) {}
-
-    private static List<Scoped> loadScoped(Path base, String scope, Map<String, Map<String, Object>> stores) {
-        String norm = (scope == null || scope.isBlank()) ? "both" : scope;
-        List<String> list = "both".equals(norm) ? List.of("repo", "global") : List.of("global".equals(norm) ? "global" : "repo");
-        List<Scoped> items = new ArrayList<>();
-        for (String sc : list) {
-            Map<String, Object> d = loadKb(base, sc);
-            stores.put(sc, d);
-            for (Object o : Json.asArray(d.get("entries"))) items.add(new Scoped(sc, Json.asObject(o)));
+    public static String confirm(boolean keep, String scope, String root, String host) {
+        Path base = Paths.get(root == null || root.isBlank() ? "." : root).toAbsolutePath().normalize();
+        String sid = activeSessionId(host);
+        String sc = (scope == null || scope.isBlank()) ? "repo" : scope;
+        if (keep) {
+            for (String s : List.of("repo", "global")) {
+                Path db = kbPath(base, s);
+                if (!Files.exists(db)) continue;
+                runSql(db, "INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES("
+                    + sqlText(sid) + "," + sqlText(s) + ",'keep'," + sqlText(Core.nowIso()) + ");", false);
+            }
+            return "CONFIRMED [KEEP | session=" + sid + "]\n" + brief(root, 1800, "both", host, false);
         }
-        return items;
+        List<String> targets = "both".equals(sc) ? List.of("repo", "global") : List.of("global".equals(sc) ? "global" : "repo");
+        long deleted = 0;
+        for (String s : targets) {
+            Path db = kbPath(base, s);
+            if (!Files.exists(db)) continue;
+            deleted += Json.asLong(queryRows(db, "SELECT COUNT(*) AS c FROM entries;").get(0).get("c"), 0);
+            runSql(db, "DELETE FROM entries; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES("
+                + sqlText(sid) + "," + sqlText(s) + ",'clean'," + sqlText(Core.nowIso()) + "); VACUUM;", false);
+        }
+        return "CLEANED [session=" + sid + " | scope=" + sc + " | deleted=" + deleted + " entries]";
     }
 
     private static long formatEntries(Path base, List<Scoped> items, StringBuilder sb) {
@@ -208,128 +256,143 @@ public final class KnowledgeStore {
         for (int i = 0; i < items.size(); i++) {
             Scoped s = items.get(i);
             List<String> stale = new ArrayList<>();
-            String status = entryStatus(base, s.entry, stale);
+            String status = entryStatus(base, s.row, stale);
             String scTag = "global".equals(s.scope) ? "[GLOBAL]" : "[REPO]";
             String stTag = "STALE".equals(status) ? "[STALE: " + String.join(", ", stale.subList(0, Math.min(2, stale.size()))) + "]" : "[FRESH]";
             if (i > 0) sb.append('\n');
             sb.append("- ").append(scTag).append(' ').append(stTag).append(" (")
-              .append(Json.asString(s.entry.get("kind"), "fact")).append('/')
-              .append(Json.asString(s.entry.get("topic"), "general")).append(") ")
-              .append(Json.asString(s.entry.get("key"), "")).append(": ")
-              .append(Json.asString(s.entry.get("summary"), ""));
-            originSum += Json.asLong(s.entry.get("tokens_burnt_origin"), 0);
+              .append(Json.asString(s.row.get("kind"), "fact")).append('/')
+              .append(Json.asString(s.row.get("topic"), "general")).append(") ")
+              .append(Json.asString(s.row.get("key"), "")).append(": ")
+              .append(Json.asString(s.row.get("summary"), ""));
+            originSum += Json.asLong(s.row.get("tokens_burnt_origin"), 0);
         }
         return originSum;
     }
 
     public static String brief(String root, int maxChars, String scope, String host) {
+        return brief(root, maxChars, scope, host, true);
+    }
+
+    public static String brief(String root, int maxChars, String scope, String host, boolean requireConfirm) {
         Path base = Paths.get(root == null || root.isBlank() ? "." : root).toAbsolutePath().normalize();
-        String normScope = (scope == null || scope.isBlank()) ? "both" : scope;
-        Map<String, Map<String, Object>> stores = new LinkedHashMap<>();
-        List<Scoped> items = loadScoped(base, normScope, stores);
-        if (items.isEmpty()) return "No KB yet for " + base.getFileName() + " (scope=" + normScope + "). Call `kb_save` once to persist understanding.";
+        String norm = (scope == null || scope.isBlank()) ? "both" : scope;
+        String sid = activeSessionId(host);
+        List<String> scopes = "both".equals(norm) ? List.of("repo", "global") : List.of("global".equals(norm) ? "global" : "repo");
+        List<Scoped> items = new ArrayList<>();
+        int repoCnt = 0, globCnt = 0, fresh = 0, stale = 0;
+        boolean unconfirmed = false;
+        long totalSavedAll = 0;
+        for (String sc : scopes) {
+            Path db = kbPath(base, sc);
+            if (!Files.exists(db)) continue;
+            List<Map<String, Object>> rows = queryRows(db, "SELECT * FROM entries;");
+            if (!rows.isEmpty() && requireConfirm) {
+                List<Map<String, Object>> dec = queryRows(db, "SELECT decision FROM session_confirmations WHERE session_id=" + sqlText(sid) + ";");
+                if (dec.isEmpty()) unconfirmed = true;
+            }
+            totalSavedAll += Long.parseLong(getMeta(db, "total_carry_forward_tokens_saved", "0"));
+            for (Map<String, Object> r : rows) {
+                items.add(new Scoped(sc, r));
+                if ("repo".equals(sc)) repoCnt++; else globCnt++;
+                List<String> sf = new ArrayList<>();
+                if ("STALE".equals(entryStatus(base, r, sf))) stale++; else fresh++;
+            }
+        }
+        if (requireConfirm && unconfirmed && !items.isEmpty()) {
+            return "[CONFIRM_REQUIRED | session=" + sid + " | repo=" + repoCnt + " global=" + globCnt + " notes (fresh=" + fresh + " stale=" + stale + ")]\n"
+                + "Saved SQLite knowledge exists from previous sessions. Ask the user: 'Continue with saved knowledge?' "
+                + "Then call `kb_confirm(keep=true)` to load & reuse it, OR `kb_confirm(keep=false, scope=\"repo\")` to wipe the DB.";
+        }
+        if (items.isEmpty()) return "No KB yet for " + base.getFileName() + " (scope=" + norm + "). Call `kb_save` once to persist understanding.";
 
         items.sort(Comparator.comparingInt((Scoped s) -> "repo".equals(s.scope) ? 0 : 1)
-            .thenComparingInt(s -> KIND_ORDER.getOrDefault(Json.asString(s.entry.get("kind"), "fact"), 9))
-            .thenComparingLong(s -> -Json.asLong(s.entry.get("hits"), 0)));
-
+            .thenComparingInt(s -> KIND_ORDER.getOrDefault(Json.asString(s.row.get("kind"), "fact"), 9))
+            .thenComparingLong(s -> -Json.asLong(s.row.get("hits"), 0)));
         List<Scoped> chosen = new ArrayList<>();
-        int running = 0, fresh = 0, stale = 0;
+        int running = 0;
         for (Scoped s : items) {
-            int est = Json.asString(s.entry.get("key"), "").length() + Json.asString(s.entry.get("summary"), "").length() + 46;
+            int est = Json.asString(s.row.get("key"), "").length() + Json.asString(s.row.get("summary"), "").length() + 46;
             if (!chosen.isEmpty() && running + est > maxChars) break;
-            List<String> sf = new ArrayList<>();
-            if ("STALE".equals(entryStatus(base, s.entry, sf))) stale++; else fresh++;
             chosen.add(s);
             running += est;
         }
         StringBuilder body = new StringBuilder();
         long originSum = formatEntries(base, chosen, body);
-        int sentTok = Core.estimateTokens(body.toString());
-        long savedTok = Math.max(0, originSum - sentTok);
+        long savedTok = Math.max(0, originSum - Core.estimateTokens(body.toString()));
         Set<String> dirty = new HashSet<>();
         for (Scoped s : chosen) {
-            s.entry.put("hits", Json.asLong(s.entry.get("hits"), 0) + 1);
+            runSql(kbPath(base, s.scope), "UPDATE entries SET hits=hits+1 WHERE key=" + sqlText(Json.asString(s.row.get("key"), "")) + ";", false);
             dirty.add(s.scope);
         }
-        long totalAll = 0;
-        for (String sc : dirty) {
-            long scOrigin = chosen.stream().filter(x -> sc.equals(x.scope)).mapToLong(x -> Json.asLong(x.entry.get("tokens_burnt_origin"), 0)).sum();
-            if (originSum > 0) {
-                long cur = Json.asLong(stores.get(sc).get("total_carry_forward_tokens_saved"), 0);
-                stores.get(sc).put("total_carry_forward_tokens_saved", cur + Math.round(savedTok * (scOrigin / (double) originSum)));
+        if (originSum > 0) {
+            for (String sc : dirty) {
+                long scOrig = chosen.stream().filter(x -> sc.equals(x.scope)).mapToLong(x -> Json.asLong(x.row.get("tokens_burnt_origin"), 0)).sum();
+                Path db = kbPath(base, sc);
+                long cur = Long.parseLong(getMeta(db, "total_carry_forward_tokens_saved", "0"));
+                long add = Math.round(savedTok * (scOrig / (double) originSum));
+                runSql(db, "INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved'," + sqlText(String.valueOf(cur + add)) + ");", false);
+                totalSavedAll += add;
             }
-            saveKb(stores.get(sc), base, sc);
         }
-        for (Map<String, Object> st : stores.values()) totalAll += Json.asLong(st.get("total_carry_forward_tokens_saved"), 0);
-        String out = String.format("[KB BRIEF (%s): %s | %d/%d entries | fresh=%d stale=%d | total_saved_all_sessions≈%,d tok]\n%s",
-            normScope, base.getFileName(), chosen.size(), items.size(), fresh, stale, totalAll, body);
-        Core.recordTelemetry("kb_brief", (int) Math.max(out.length(), originSum * 4), out.length(), host, "kb-" + normScope, String.valueOf(base.getFileName()));
+        String out = String.format("[KB BRIEF (%s, sqlite): %s | %d/%d entries | fresh=%d stale=%d | total_saved_all_sessions≈%,d tok]\n%s",
+            norm, base.getFileName(), chosen.size(), items.size(), fresh, stale, totalSavedAll, body);
+        Core.recordTelemetry("kb_brief", (int) Math.max(out.length(), originSum * 4), out.length(), host, "sqlite-" + norm, String.valueOf(base.getFileName()));
         return out;
     }
 
     public static String recall(String query, String topic, String kind, int maxItems, String root, String scope, String host) {
         Path base = Paths.get(root == null || root.isBlank() ? "." : root).toAbsolutePath().normalize();
-        String normScope = (scope == null || scope.isBlank()) ? "both" : scope;
-        Map<String, Map<String, Object>> stores = new LinkedHashMap<>();
-        List<Scoped> items = loadScoped(base, normScope, stores);
-        if (items.isEmpty()) return "Knowledge base empty. Save facts with kb_save.";
-        String[] terms = (query == null ? "" : query.toLowerCase(Locale.ROOT)).split("\\W+");
-        List<String> qTerms = new ArrayList<>();
-        for (String t : terms) if (!t.isBlank()) qTerms.add(t);
-
-        List<Object[]> scored = new ArrayList<>();
-        for (Scoped s : items) {
-            if (topic != null && !topic.isBlank() && !topic.equalsIgnoreCase(Json.asString(s.entry.get("topic"), ""))) continue;
-            if (kind != null && !kind.isBlank() && !kind.equalsIgnoreCase(Json.asString(s.entry.get("kind"), ""))) continue;
-            String key = Json.asString(s.entry.get("key"), "").toLowerCase(Locale.ROOT);
-            String hay = (key + " " + Json.asString(s.entry.get("topic"), "") + " " + Json.asString(s.entry.get("summary"), "")).toLowerCase(Locale.ROOT);
-            int sc = qTerms.isEmpty() ? 1 : 0;
-            for (String t : qTerms) sc += key.contains(t) ? 2 : (hay.contains(t) ? 1 : 0);
-            if (sc > 0) scored.add(new Object[]{sc, s});
-        }
-        scored.sort((a, b) -> Integer.compare((int) b[0], (int) a[0]));
+        String norm = (scope == null || scope.isBlank()) ? "both" : scope;
+        List<String> scopes = "both".equals(norm) ? List.of("repo", "global") : List.of("global".equals(norm) ? "global" : "repo");
         List<Scoped> picked = new ArrayList<>();
-        for (int i = 0; i < Math.min(maxItems, scored.size()); i++) picked.add((Scoped) scored.get(i)[1]);
+        int totalCount = 0;
+        String q = (query == null ? "" : query.trim());
+        String[] terms = q.isEmpty() ? new String[0] : q.split("\\W+");
+        StringBuilder fts = new StringBuilder();
+        for (String t : terms) {
+            if (t.isBlank()) continue;
+            if (fts.length() > 0) fts.append(" OR ");
+            fts.append('"').append(t).append('"');
+        }
+        for (String sc : scopes) {
+            Path db = kbPath(base, sc);
+            if (!Files.exists(db)) continue;
+            totalCount += (int) Json.asLong(queryRows(db, "SELECT COUNT(*) AS c FROM entries;").get(0).get("c"), 0);
+            StringBuilder where = new StringBuilder();
+            if (topic != null && !topic.isBlank()) where.append(" AND LOWER(e.topic)=LOWER(").append(sqlText(topic)).append(')');
+            if (kind != null && !kind.isBlank()) where.append(" AND LOWER(e.kind)=LOWER(").append(sqlText(kind)).append(')');
+            String sql = fts.length() > 0
+                ? "SELECT e.* FROM entries_fts JOIN entries e ON e.rowid=entries_fts.rowid WHERE entries_fts MATCH " + sqlText(fts.toString()) + where + " ORDER BY bm25(entries_fts), e.hits DESC LIMIT " + maxItems + ";"
+                : "SELECT e.* FROM entries e WHERE 1=1" + where + " ORDER BY e.hits DESC LIMIT " + maxItems + ";";
+            for (Map<String, Object> r : queryRows(db, sql)) picked.add(new Scoped(sc, r));
+        }
+        if (totalCount == 0) return "Knowledge base empty. Save facts with kb_save.";
         if (picked.isEmpty()) return "No KB entries matched query='" + query + "'.";
-
+        if (picked.size() > maxItems) picked = picked.subList(0, maxItems);
         StringBuilder body = new StringBuilder();
         long originSum = formatEntries(base, picked, body);
-        int sentTok = Core.estimateTokens(body.toString());
-        long savedTok = Math.max(0, originSum - sentTok);
-        Set<String> dirty = new HashSet<>();
-        for (Scoped s : picked) {
-            s.entry.put("hits", Json.asLong(s.entry.get("hits"), 0) + 1);
-            dirty.add(s.scope);
-        }
-        for (String sc : dirty) saveKb(stores.get(sc), base, sc);
+        long savedTok = Math.max(0, originSum - Core.estimateTokens(body.toString()));
         String out = String.format("[KB RECALL (%s): %d/%d entries | origin_invested≈%,d tok | carry_saved≈%,d tok]\n%s",
-            normScope, picked.size(), items.size(), originSum, savedTok, body);
-        Core.recordTelemetry("kb_recall", (int) Math.max(out.length(), originSum * 4), out.length(), host, "kb-" + normScope, query == null ? "" : query);
+            norm, picked.size(), totalCount, originSum, savedTok, body);
+        Core.recordTelemetry("kb_recall", (int) Math.max(out.length(), originSum * 4), out.length(), host, "sqlite-" + norm, q);
         return out;
     }
 
     public static String exportCard(String root, String scope, int maxChars, String host) {
         Path base = Paths.get(root == null || root.isBlank() ? "." : root).toAbsolutePath().normalize();
-        String normScope = (scope == null || scope.isBlank()) ? "both" : scope;
-        Map<String, Map<String, Object>> stores = new LinkedHashMap<>();
-        List<Scoped> items = loadScoped(base, normScope, stores);
-        if (items.isEmpty()) return "No KB entries found for " + base.getFileName() + " (scope=" + normScope + ").";
-        items.sort(Comparator.comparingInt((Scoped s) -> "repo".equals(s.scope) ? 0 : 1)
-            .thenComparingInt(s -> KIND_ORDER.getOrDefault(Json.asString(s.entry.get("kind"), "fact"), 9)));
-        List<Scoped> picked = new ArrayList<>();
-        int used = 0;
-        for (Scoped s : items) {
-            int est = Json.asString(s.entry.get("key"), "").length() + Json.asString(s.entry.get("summary"), "").length() + 48;
-            if (!picked.isEmpty() && used + est > maxChars) break;
-            picked.add(s);
-            used += est;
+        String norm = (scope == null || scope.isBlank()) ? "both" : scope;
+        List<Scoped> items = new ArrayList<>();
+        for (String sc : ("both".equals(norm) ? List.of("repo", "global") : List.of("global".equals(norm) ? "global" : "repo"))) {
+            Path db = kbPath(base, sc);
+            if (!Files.exists(db)) continue;
+            for (Map<String, Object> r : queryRows(db, "SELECT * FROM entries;")) items.add(new Scoped(sc, r));
         }
+        if (items.isEmpty()) return "No KB entries found for " + base.getFileName() + " (scope=" + norm + ").";
         StringBuilder body = new StringBuilder();
-        long originSum = formatEntries(base, picked, body);
-        String card = "# brk-token-carry Knowledge Card — " + base.getFileName() + " (scope=" + normScope + ")\n"
-            + "> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama).\n\n" + body + "\n";
-        Core.recordTelemetry("kb_export", (int) Math.max(card.length(), originSum * 4), card.length(), host, "kb-export-" + normScope, String.valueOf(base.getFileName()));
+        long originSum = formatEntries(base, items.subList(0, Math.min(20, items.size())), body);
+        String card = "# brk-token-carry Knowledge Card — " + base.getFileName() + " (scope=" + norm + ")\n> Paste once into ANY model.\n\n" + body + "\n";
+        Core.recordTelemetry("kb_export", (int) Math.max(card.length(), originSum * 4), card.length(), host, "sqlite-export-" + norm, String.valueOf(base.getFileName()));
         return card;
     }
 }

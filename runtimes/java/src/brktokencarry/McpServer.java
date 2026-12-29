@@ -46,8 +46,10 @@ public final class McpServer {
 
     public static List<Map<String, Object>> toolsList() {
         List<Map<String, Object>> list = new ArrayList<>();
-        list.add(tool("kb_brief", "FIRST CALL IN A NEW SESSION: Return compact repo + global KB card with FRESH/STALE file-hash tags.",
-            Map.of("root", prop("string", null, "."), "scope", enumProp(List.of("repo", "global", "both"), "both"), "max_chars", prop("integer", null, 1800)), List.of()));
+        list.add(tool("kb_brief", "FIRST CALL IN A NEW SESSION: Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet. Once confirmed, returns FRESH/STALE card.",
+            Map.of("root", prop("string", null, "."), "scope", enumProp(List.of("repo", "global", "both"), "both"), "max_chars", prop("integer", null, 1800), "require_confirm", prop("boolean", null, true)), List.of()));
+        list.add(tool("kb_confirm", "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false, default scope='repo').",
+            Map.of("keep", prop("boolean", "true=keep & load, false=clean DB", null), "scope", enumProp(List.of("repo", "global", "both"), "repo"), "root", prop("string", null, ".")), List.of("keep")));
         Map<String, Object> saveProps = new LinkedHashMap<>();
         saveProps.put("key", prop("string", "Stable slug key", null));
         saveProps.put("summary", prop("string", "Atomic verified takeaway (<= 360 chars)", null));
@@ -81,7 +83,12 @@ public final class McpServer {
             case "kb_brief" -> new Object[]{KnowledgeStore.brief(
                 Json.asString(a.get("root"), "."),
                 (int) Json.asLong(a.get("max_chars"), 1800),
-                Json.asString(a.get("scope"), "both"), null), false};
+                Json.asString(a.get("scope"), "both"), null,
+                Json.asBool(a.get("require_confirm"), true)), false};
+            case "kb_confirm" -> new Object[]{KnowledgeStore.confirm(
+                Json.asBool(a.get("keep"), true),
+                Json.asString(a.get("scope"), "repo"),
+                Json.asString(a.get("root"), "."), null), false};
             case "kb_save" -> {
                 List<String> files = new ArrayList<>();
                 for (Object o : Json.asArray(a.get("source_files"))) files.add(String.valueOf(o));

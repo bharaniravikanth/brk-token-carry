@@ -102,7 +102,9 @@ public final class BrkTokenCarry {
         List<String> rest = args.subList(1, args.size());
         String root = flagVal(rest, "--root", ".");
         switch (act) {
-            case "brief" -> System.out.println(KnowledgeStore.brief(root, Integer.parseInt(flagVal(rest, "--max-chars", "1800")), flagVal(rest, "--scope", "both"), host));
+            case "brief" -> System.out.println(KnowledgeStore.brief(root, Integer.parseInt(flagVal(rest, "--max-chars", "1800")), flagVal(rest, "--scope", "both"), host, !hasFlag(rest, "--skip-confirm")));
+            case "confirm" -> System.out.println(KnowledgeStore.confirm(hasFlag(rest, "--keep") && !hasFlag(rest, "--clean"), flagVal(rest, "--scope", "repo"), root, host));
+            case "clean" -> System.out.println(KnowledgeStore.confirm(false, flagVal(rest, "--scope", "repo"), root, host));
             case "save" -> {
                 List<String> pos = positionals(rest, "--topic", "--kind", "--scope", "--files", "--tokens-burnt", "--root", "--host");
                 if (pos.size() < 2) { System.err.println("Usage: kb save <key> <summary>"); System.exit(2); }

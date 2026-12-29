@@ -8,6 +8,7 @@ import http from "node:http";
 import https from "node:https";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 
 const VERSION = "1.3.0";
 const IGNORE_DIRS = new Set([".git",".hg",".svn","node_modules",".venv","venv","__pycache__","dist","build","target",".next",".cache","renders","out","coverage","vendor","Pods",".dart_tool",".terraform",".brk-token-carry"]);
@@ -234,24 +235,50 @@ function readSlice(filePath, startLine = 1, endLine = 120, force = false, host) 
   return out;
 }
 
-const kbPath = (base, sc) => sc === "global" ? path.join(stateDir(), "global_kb.json") : path.join(base, ".brk-token-carry", "kb.json");
-const emptyKb = (label, sc) => ({ schema_version: 2, scope: sc, project: label, updated_at: nowIso(), total_origin_tokens_invested: 0, total_carry_forward_tokens_saved: 0, entries: [] });
-function loadKb(base, sc) {
-  const s = sc === "global" ? "global" : "repo";
-  const kp = kbPath(base, s);
-  if (!fs.existsSync(kp)) return emptyKb(s === "global" ? "GLOBAL" : path.basename(base), s);
-  try { const d = JSON.parse(fs.readFileSync(kp, "utf8")); return Array.isArray(d.entries) ? d : emptyKb(path.basename(base), s); } catch { return emptyKb(path.basename(base), s); }
+const SCHEMA_SQL = `
+PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS entries (
+  id TEXT NOT NULL, key TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'repo',
+  topic TEXT NOT NULL DEFAULT 'general', kind TEXT NOT NULL DEFAULT 'fact',
+  summary TEXT NOT NULL, source_files_json TEXT NOT NULL DEFAULT '[]',
+  file_hashes_json TEXT NOT NULL DEFAULT '{}', created_by_host TEXT NOT NULL DEFAULT '',
+  updated_by_host TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+  hits INTEGER NOT NULL DEFAULT 0, tokens_burnt_origin INTEGER NOT NULL DEFAULT 0,
+  tokens_saved_total INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS session_confirmations (
+  session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+  INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+END;
+CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+  INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+END;
+CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
+  INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+  INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+END;
+INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','3');
+INSERT OR IGNORE INTO meta(k,v) VALUES('total_origin_tokens_invested','0');
+INSERT OR IGNORE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0');
+`;
+const kbPath = (base, sc) => sc === "global" ? path.join(stateDir(), "global_kb.db") : path.join(base, ".brk-token-carry", "kb.db");
+function openDb(base, sc) {
+  const dp = kbPath(base, sc === "global" ? "global" : "repo");
+  fs.mkdirSync(path.dirname(dp), { recursive: true });
+  const db = new DatabaseSync(dp);
+  db.exec(SCHEMA_SQL);
+  return [db, dp];
 }
-function saveKb(data, base, sc) {
-  const s = sc === "global" ? "global" : "repo";
-  const kp = kbPath(base, s);
-  fs.mkdirSync(path.dirname(kp), { recursive: true });
-  data.scope = s; data.updated_at = nowIso();
-  fs.writeFileSync(kp, JSON.stringify(data, null, 2) + "\n", "utf8");
-  return kp;
-}
+const getMeta = (db, k, def = "0") => db.prepare("SELECT v FROM meta WHERE k=?").get(k)?.v ?? def;
+const setMeta = (db, k, v) => db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)").run(k, String(v));
 function entryStatus(base, e) {
-  const fh = e.file_hashes || {};
+  let fh = {};
+  try { fh = typeof e.file_hashes_json === "string" ? JSON.parse(e.file_hashes_json) : (e.file_hashes || {}); } catch {}
   const stale = [];
   for (const [fp, oldH] of Object.entries(fh)) {
     const target = path.isAbsolute(fp) ? fp : path.join(base, fp);
@@ -263,35 +290,36 @@ function entryStatus(base, e) {
 function kbSave(key, summary, topic = "general", kind = "fact", files = [], tokensBurnt = 0, root = ".", scope = "repo", host) {
   const sc = scope === "global" ? "global" : "repo";
   const base = path.resolve(root || ".");
-  const cleanKey = key.trim().toLowerCase().replace(/[^a-z0-9._:-]+/g, "-").replace(/^-+|-+$/g, "") || "note";
-  const cleanSum = summary.trim().replace(/\s+/g, " ").slice(0, 360);
-  const rels = [], fh = {};
-  for (const sf of files || []) {
-    const ap = path.resolve(sf);
-    const rel = sc === "global" ? ap : path.relative(base, ap).replace(/\\/g, "/");
-    rels.push(rel);
-    try { fh[rel] = sha12(fs.readFileSync(ap)); } catch {}
-  }
-  const data = loadKb(base, sc);
-  const origin = Math.max(0, Number(tokensBurnt) || 0);
-  let entry = data.entries.find(e => e.key === cleanKey), action = "updated";
-  if (entry) {
-    Object.assign(entry, { topic, kind: KIND_ORDER[kind] !== undefined ? kind : "fact", summary: cleanSum, source_files: rels, file_hashes: fh, scope: sc, updated_at: nowIso(), updated_by_host: hostTag(host) });
-    if (origin > (entry.tokens_burnt_origin || 0)) { data.total_origin_tokens_invested = (data.total_origin_tokens_invested || 0) + (origin - (entry.tokens_burnt_origin || 0)); entry.tokens_burnt_origin = origin; }
-  } else {
-    action = "saved";
-    entry = { id: `${sc === "global" ? "gkb" : "kb"}_${String(data.entries.length + 1).padStart(3, "0")}`, key: cleanKey, scope: sc, topic, kind: KIND_ORDER[kind] !== undefined ? kind : "fact", summary: cleanSum, source_files: rels, file_hashes: fh, created_by_host: hostTag(host), updated_at: nowIso(), hits: 0, tokens_burnt_origin: origin, tokens_saved_total: 0 };
-    data.entries.push(entry);
-    data.total_origin_tokens_invested = (data.total_origin_tokens_invested || 0) + origin;
-  }
-  const kp = saveKb(data, base, sc);
-  return `${action.toUpperCase()} [${sc}] ${entry.id} (${entry.key}) -> ${kp}`;
-}
-function loadScoped(base, scope = "both") {
-  const list = scope === "repo" ? ["repo"] : scope === "global" ? ["global"] : ["repo", "global"];
-  const stores = {}, items = [];
-  for (const sc of list) { const d = loadKb(base, sc); stores[sc] = d; for (const e of d.entries) items.push([sc, e]); }
-  return [items, stores];
+  const [db, dp] = openDb(base, sc);
+  try {
+    const cleanKey = key.trim().toLowerCase().replace(/[^a-z0-9._:-]+/g, "-").replace(/^-+|-+$/g, "") || "note";
+    const cleanSum = summary.trim().replace(/\s+/g, " ").slice(0, 360);
+    const rels = [], fh = {};
+    for (const sf of files || []) {
+      const ap = path.resolve(sf);
+      const rel = sc === "global" ? ap : path.relative(base, ap).replace(/\\/g, "/");
+      rels.push(rel);
+      try { fh[rel] = sha12(fs.readFileSync(ap)); } catch {}
+    }
+    const origin = Math.max(0, Number(tokensBurnt) || 0);
+    const nkind = KIND_ORDER[kind] !== undefined ? kind : "fact";
+    const ex = db.prepare("SELECT id, tokens_burnt_origin FROM entries WHERE key=?").get(cleanKey);
+    const now = nowIso(), ht = hostTag(host);
+    const curTot = Number(getMeta(db, "total_origin_tokens_invested", "0"));
+    if (ex) {
+      const newOrig = Math.max(Number(ex.tokens_burnt_origin || 0), origin);
+      db.prepare("UPDATE entries SET topic=?,kind=?,summary=?,source_files_json=?,file_hashes_json=?,updated_by_host=?,updated_at=?,scope=?,tokens_burnt_origin=? WHERE key=?").run(topic, nkind, cleanSum, JSON.stringify(rels), JSON.stringify(fh), ht, now, sc, newOrig, cleanKey);
+      setMeta(db, "total_origin_tokens_invested", curTot + Math.max(0, newOrig - Number(ex.tokens_burnt_origin || 0)));
+      setMeta(db, "updated_at", now);
+      return `UPDATED [${sc}] ${ex.id} (${cleanKey}) -> ${dp}`;
+    }
+    const cnt = Number(db.prepare("SELECT COUNT(*) AS c FROM entries").get().c || 0);
+    const eid = `${sc === "global" ? "gkb" : "kb"}_${String(cnt + 1).padStart(3, "0")}`;
+    db.prepare("INSERT INTO entries(id,key,scope,topic,kind,summary,source_files_json,file_hashes_json,created_by_host,updated_by_host,updated_at,hits,tokens_burnt_origin,tokens_saved_total) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,0)").run(eid, cleanKey, sc, topic, nkind, cleanSum, JSON.stringify(rels), JSON.stringify(fh), ht, ht, now, origin);
+    setMeta(db, "total_origin_tokens_invested", curTot + origin);
+    setMeta(db, "updated_at", now);
+    return `SAVED [${sc}] ${eid} (${cleanKey}) -> ${dp}`;
+  } finally { db.close(); }
 }
 function formatScoped(base, items) {
   let origin = 0;
@@ -302,57 +330,113 @@ function formatScoped(base, items) {
   });
   return [lines.join("\n"), origin];
 }
-function kbBrief(root = ".", maxChars = 1800, scope = "both", host) {
+function kbConfirm(keep, scope = "repo", root = ".", host) {
   const base = path.resolve(root || ".");
-  const [items, stores] = loadScoped(base, scope);
+  const sid = sessionId(host);
+  if (keep) {
+    for (const s of ["repo", "global"]) {
+      if (!fs.existsSync(kbPath(base, s))) continue;
+      const [db] = openDb(base, s);
+      try { db.prepare("INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(?,?,'keep',?)").run(sid, s, nowIso()); }
+      finally { db.close(); }
+    }
+    return `CONFIRMED [KEEP | session=${sid}]\n${kbBrief(root, 1800, "both", host, false)}`;
+  }
+  const targets = scope === "both" ? ["repo", "global"] : [scope === "global" ? "global" : "repo"];
+  let deleted = 0;
+  for (const s of targets) {
+    if (!fs.existsSync(kbPath(base, s))) continue;
+    const [db] = openDb(base, s);
+    try {
+      deleted += Number(db.prepare("SELECT COUNT(*) AS c FROM entries").get().c || 0);
+      db.exec("DELETE FROM entries;");
+      setMeta(db, "total_origin_tokens_invested", 0);
+      setMeta(db, "total_carry_forward_tokens_saved", 0);
+      db.prepare("INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(?,?,'clean',?)").run(sid, s, nowIso());
+      db.exec("VACUUM;");
+    } finally { db.close(); }
+  }
+  return `CLEANED [session=${sid} | scope=${scope} | deleted=${deleted} entries]`;
+}
+function kbBrief(root = ".", maxChars = 1800, scope = "both", host, requireConfirm = true) {
+  const base = path.resolve(root || ".");
+  const sid = sessionId(host);
+  const scopes = scope === "repo" ? ["repo"] : scope === "global" ? ["global"] : ["repo", "global"];
+  const items = []; let repoCnt = 0, globCnt = 0, fresh = 0, stale = 0, totalSaved = 0, unconfirmed = false;
+  for (const sc of scopes) {
+    if (!fs.existsSync(kbPath(base, sc))) continue;
+    const [db] = openDb(base, sc);
+    try {
+      const rows = db.prepare("SELECT * FROM entries").all();
+      if (rows.length && requireConfirm && !db.prepare("SELECT decision FROM session_confirmations WHERE session_id=?").get(sid)) unconfirmed = true;
+      totalSaved += Number(getMeta(db, "total_carry_forward_tokens_saved", "0"));
+      for (const r of rows) {
+        items.push([sc, r]);
+        if (sc === "repo") repoCnt++; else globCnt++;
+        if (entryStatus(base, r)[0] === "STALE") stale++; else fresh++;
+      }
+    } finally { db.close(); }
+  }
+  if (requireConfirm && unconfirmed && items.length) {
+    return `[CONFIRM_REQUIRED | session=${sid} | repo=${repoCnt} global=${globCnt} notes (fresh=${fresh} stale=${stale})]\nSaved SQLite knowledge exists from previous sessions. Ask the user: 'Continue with saved knowledge?' Then call kb_confirm(keep=true) to load it, or kb_confirm(keep=false, scope="repo") to wipe the DB.`;
+  }
   if (!items.length) return `No KB yet for ${path.basename(base)} (scope=${scope}). Call kb_save once.`;
   items.sort((a, b) => (a[0] === b[0] ? (KIND_ORDER[a[1].kind] ?? 9) - (KIND_ORDER[b[1].kind] ?? 9) || (b[1].hits || 0) - (a[1].hits || 0) : a[0] === "repo" ? -1 : 1));
-  const chosen = []; let used = 0, fresh = 0, stale = 0;
+  const chosen = []; let used = 0;
   for (const it of items) {
     const est = it[1].key.length + it[1].summary.length + 46;
     if (chosen.length && used + est > maxChars) break;
-    if (entryStatus(base, it[1])[0] === "STALE") stale++; else fresh++;
     chosen.push(it); used += est;
   }
   const [body, origin] = formatScoped(base, chosen);
   const saved = Math.max(0, origin - estTok(body));
-  const dirty = new Set();
-  for (const [sc, e] of chosen) { e.hits = (e.hits || 0) + 1; dirty.add(sc); }
-  for (const sc of dirty) {
-    const scOrig = chosen.filter(([s]) => s === sc).reduce((a, [, e]) => a + Number(e.tokens_burnt_origin || 0), 0);
-    if (origin > 0) stores[sc].total_carry_forward_tokens_saved = (stores[sc].total_carry_forward_tokens_saved || 0) + Math.round(saved * (scOrig / origin));
-    saveKb(stores[sc], base, sc);
+  for (const [sc, e] of chosen) {
+    const [db] = openDb(base, sc);
+    try { db.prepare("UPDATE entries SET hits=hits+1 WHERE key=?").run(e.key); } finally { db.close(); }
   }
-  const totalAll = Object.values(stores).reduce((a, d) => a + Number(d.total_carry_forward_tokens_saved || 0), 0);
-  const out = `[KB BRIEF (${scope}): ${path.basename(base)} | ${chosen.length}/${items.length} entries | fresh=${fresh} stale=${stale} | total_saved_all_sessions≈${totalAll} tok]\n${body}`;
-  recordTelemetry("kb_brief", Math.max(out.length, origin * 4), out.length, host, `kb-${scope}`, path.basename(base));
+  const out = `[KB BRIEF (${scope}, sqlite): ${path.basename(base)} | ${chosen.length}/${items.length} entries | fresh=${fresh} stale=${stale} | total_saved_all_sessions≈${totalSaved + saved} tok]\n${body}`;
+  recordTelemetry("kb_brief", Math.max(out.length, origin * 4), out.length, host, `sqlite-${scope}`, path.basename(base));
   return out;
 }
 function kbRecall(query = "", topic = "", kind = "", maxItems = 12, root = ".", scope = "both", host) {
   const base = path.resolve(root || ".");
-  const [items] = loadScoped(base, scope);
-  if (!items.length) return "Knowledge base empty.";
-  const terms = String(query || "").toLowerCase().split(/\W+/).filter(Boolean);
-  const scored = items.map(([sc, e]) => {
-    if (topic && String(e.topic || "").toLowerCase() !== topic.toLowerCase()) return [0, sc, e];
-    if (kind && String(e.kind || "").toLowerCase() !== kind.toLowerCase()) return [0, sc, e];
-    const hay = `${e.key} ${e.topic} ${e.summary}`.toLowerCase();
-    const s = terms.length ? terms.reduce((a, t) => a + (String(e.key).toLowerCase().includes(t) ? 2 : hay.includes(t) ? 1 : 0), 0) : 1;
-    return [s, sc, e];
-  }).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, maxItems).map(([, sc, e]) => [sc, e]);
-  if (!scored.length) return `No KB entries matched query='${query}'.`;
-  const [body, origin] = formatScoped(base, scored);
-  const out = `[KB RECALL (${scope}): ${scored.length}/${items.length} entries | origin_invested≈${origin} tok | carry_saved≈${Math.max(0, origin - estTok(body))} tok]\n${body}`;
-  recordTelemetry("kb_recall", Math.max(out.length, origin * 4), out.length, host, `kb-${scope}`, query);
+  const scopes = scope === "repo" ? ["repo"] : scope === "global" ? ["global"] : ["repo", "global"];
+  const fts = String(query || "").split(/\W+/).filter(Boolean).map(t => `"${t}"`).join(" OR ");
+  const picked = []; let total = 0;
+  for (const sc of scopes) {
+    if (!fs.existsSync(kbPath(base, sc))) continue;
+    const [db] = openDb(base, sc);
+    try {
+      total += Number(db.prepare("SELECT COUNT(*) AS c FROM entries").get().c || 0);
+      const clauses = [], params = [];
+      if (topic) { clauses.push("LOWER(e.topic)=LOWER(?)"); params.push(topic); }
+      if (kind) { clauses.push("LOWER(e.kind)=LOWER(?)"); params.push(kind); }
+      const wh = clauses.length ? ` AND ${clauses.join(" AND ")}` : "";
+      const rows = fts
+        ? db.prepare(`SELECT e.* FROM entries_fts JOIN entries e ON e.rowid=entries_fts.rowid WHERE entries_fts MATCH ?${wh} ORDER BY bm25(entries_fts), e.hits DESC LIMIT ?`).all(fts, ...params, maxItems)
+        : db.prepare(`SELECT e.* FROM entries e WHERE 1=1${wh} ORDER BY e.hits DESC LIMIT ?`).all(...params, maxItems);
+      for (const r of rows) picked.push([sc, r]);
+    } finally { db.close(); }
+  }
+  if (!total) return "Knowledge base empty.";
+  if (!picked.length) return `No KB entries matched query='${query}'.`;
+  const [body, origin] = formatScoped(base, picked.slice(0, maxItems));
+  const out = `[KB RECALL (${scope}): ${Math.min(picked.length, maxItems)}/${total} entries | origin_invested≈${origin} tok | carry_saved≈${Math.max(0, origin - estTok(body))} tok]\n${body}`;
+  recordTelemetry("kb_recall", Math.max(out.length, origin * 4), out.length, host, `sqlite-${scope}`, query);
   return out;
 }
 function kbExport(root = ".", scope = "both", maxChars = 2400, host) {
   const base = path.resolve(root || ".");
-  const [items] = loadScoped(base, scope);
+  const items = [];
+  for (const sc of scope === "repo" ? ["repo"] : scope === "global" ? ["global"] : ["repo", "global"]) {
+    if (!fs.existsSync(kbPath(base, sc))) continue;
+    const [db] = openDb(base, sc);
+    try { for (const r of db.prepare("SELECT * FROM entries").all()) items.push([sc, r]); } finally { db.close(); }
+  }
   if (!items.length) return `No KB entries found for ${path.basename(base)}.`;
   const [body, origin] = formatScoped(base, items.slice(0, 20));
   const card = `# brk-token-carry Knowledge Card — ${path.basename(base)} (scope=${scope})\n> Paste once into ANY model.\n\n${body}\n`;
-  recordTelemetry("kb_export", Math.max(card.length, origin * 4), card.length, host, `kb-export-${scope}`, path.basename(base));
+  recordTelemetry("kb_export", Math.max(card.length, origin * 4), card.length, host, `sqlite-export-${scope}`, path.basename(base));
   return card;
 }
 function kbDelete(keyOrId, root = ".", scope = "repo") {
@@ -360,9 +444,10 @@ function kbDelete(keyOrId, root = ".", scope = "repo") {
   const list = scope === "both" ? ["repo", "global"] : [scope === "global" ? "global" : "repo"];
   let removed = false;
   for (const sc of list) {
-    const d = loadKb(base, sc);
-    const next = d.entries.filter(e => e.key !== keyOrId && e.id !== keyOrId);
-    if (next.length < d.entries.length) { d.entries = next; saveKb(d, base, sc); removed = true; }
+    if (!fs.existsSync(kbPath(base, sc))) continue;
+    const [db] = openDb(base, sc);
+    try { const r = db.prepare("DELETE FROM entries WHERE key=? OR id=?").run(keyOrId, keyOrId); if (r.changes > 0) removed = true; }
+    finally { db.close(); }
   }
   return removed;
 }
@@ -421,7 +506,8 @@ async function runWorker(task, text = "", filePath = "", backend = "auto", host)
 }
 
 const TOOLS = [
-  { name: "kb_brief", description: "Return compact repo + global KB card with FRESH/STALE tags.", inputSchema: { type: "object", properties: { root: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, max_chars: { type: "integer" } } } },
+  { name: "kb_brief", description: "Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet.", inputSchema: { type: "object", properties: { root: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, max_chars: { type: "integer" }, require_confirm: { type: "boolean" } } } },
+  { name: "kb_confirm", description: "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false).", inputSchema: { type: "object", properties: { keep: { type: "boolean" }, scope: { type: "string", enum: ["repo","global","both"] }, root: { type: "string" } }, required: ["keep"] } },
   { name: "kb_save", description: "Save verified fact/arch/gotcha/command with SHA-256 hashes.", inputSchema: { type: "object", properties: { key: { type: "string" }, summary: { type: "string" }, topic: { type: "string" }, kind: { type: "string", enum: ["fact","arch","gotcha","command"] }, scope: { type: "string", enum: ["repo","global"] }, source_files: { type: "array" }, tokens_burnt: { type: "integer" }, root: { type: "string" } }, required: ["key","summary"] } },
   { name: "kb_recall", description: "Search persisted knowledge entries.", inputSchema: { type: "object", properties: { query: { type: "string" }, topic: { type: "string" }, kind: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, max_items: { type: "integer" }, root: { type: "string" } } } },
   { name: "kb_export", description: "Export Markdown Knowledge Card for non-MCP chats.", inputSchema: { type: "object", properties: { root: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, max_chars: { type: "integer" } } } },
@@ -435,7 +521,8 @@ const TOOLS = [
 ];
 
 async function callTool(name, a = {}) {
-  if (name === "kb_brief") return [kbBrief(a.root, a.max_chars || 1800, a.scope || "both"), false];
+  if (name === "kb_brief") return [kbBrief(a.root, a.max_chars || 1800, a.scope || "both", undefined, a.require_confirm !== false), false];
+  if (name === "kb_confirm") return [kbConfirm(!!a.keep, a.scope || "repo", a.root || "."), false];
   if (name === "kb_save") return [kbSave(a.key, a.summary, a.topic, a.kind, a.source_files, a.tokens_burnt, a.root, a.scope), false];
   if (name === "kb_recall") return [kbRecall(a.query, a.topic, a.kind, a.max_items || 12, a.root, a.scope || "both"), false];
   if (name === "kb_export") return [kbExport(a.root, a.scope || "both", a.max_chars || 2400), false];
@@ -488,7 +575,9 @@ else if (cmd === "run") {
 } else if (cmd === "metrics") console.log(sessionMetrics(flagVal("--root", "."), flagVal("--session", "all"), Number(flagVal("--budget", "200000"))));
 else if (cmd === "kb") {
   const act = args[1];
-  if (act === "brief") console.log(kbBrief(flagVal("--root", "."), Number(flagVal("--max-chars", "1800")), flagVal("--scope", "both")));
+  if (act === "brief") console.log(kbBrief(flagVal("--root", "."), Number(flagVal("--max-chars", "1800")), flagVal("--scope", "both"), undefined, !args.includes("--skip-confirm")));
+  else if (act === "confirm") console.log(kbConfirm(args.includes("--keep") && !args.includes("--clean"), flagVal("--scope", "repo"), flagVal("--root", ".")));
+  else if (act === "clean") console.log(kbConfirm(false, flagVal("--scope", "repo"), flagVal("--root", ".")));
   else if (act === "save") console.log(kbSave(args[2], args[3], flagVal("--topic", "general"), flagVal("--kind", "fact"), flagVal("--files", "").split(",").filter(Boolean), Number(flagVal("--tokens-burnt", "0")), flagVal("--root", "."), flagVal("--scope", "repo")));
   else if (act === "recall") console.log(kbRecall(args[2] && !args[2].startsWith("--") ? args[2] : "", flagVal("--topic", ""), flagVal("--kind", ""), Number(flagVal("--max-items", "12")), flagVal("--root", "."), flagVal("--scope", "both")));
   else if (act === "export") console.log(kbExport(flagVal("--root", "."), flagVal("--scope", "both"), Number(flagVal("--max-chars", "2400"))));

@@ -58,9 +58,20 @@ Existing files are skipped unless you pass `--overwrite`.
 
 ## 5. Carry knowledge across sessions
 
-You get two note stores:
-- **`repo`** (`.brk-token-carry/kb.json`) — facts about the current codebase.
-- **`global`** (`~/.brk-token-carry/global_kb.json`) — habits and standards you want carried into every repo and editor.
+You get two **SQLite (WAL + FTS5)** databases — language-neutral and model-neutral:
+- **`repo`** (`.brk-token-carry/kb.db`) — facts about the current codebase.
+- **`global`** (`~/.brk-token-carry/global_kb.db`) — habits and standards carried into every repo and editor.
+
+Legacy `kb.json` / `global_kb.json` files migrate into SQLite automatically once. On every **new session**, `kb_brief` asks before loading saved data (`CONFIRM_REQUIRED`), and the Comfy Token Board shows an in-page **Yes, Keep & Use / No, Clean DB** bar. Answering **No** wipes and `VACUUM`s the repo DB by default (add `--scope both` or check *Also clear global notes* to clear global rules too).
+
+```bash
+# Interactive terminal confirmation prompt for the current session
+brk-token-carry kb check --root /path/to/repo
+
+# Non-interactive confirmation (or direct wipe)
+brk-token-carry kb confirm --keep --root /path/to/repo
+brk-token-carry kb confirm --clean --scope repo --root /path/to/repo
+```
 
 Reads default to `both`, merging them together.
 

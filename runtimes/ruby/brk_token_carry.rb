@@ -276,30 +276,75 @@ def read_slice(path_str, start_line = 1, end_line = 120, force = false, host = n
   out
 end
 
+SQLITE_SCHEMA = <<~SQL
+  PRAGMA journal_mode=WAL;
+  PRAGMA busy_timeout=5000;
+  CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS entries (
+    id TEXT NOT NULL, key TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'repo',
+    topic TEXT NOT NULL DEFAULT 'general', kind TEXT NOT NULL DEFAULT 'fact',
+    summary TEXT NOT NULL, source_files_json TEXT NOT NULL DEFAULT '[]',
+    file_hashes_json TEXT NOT NULL DEFAULT '{}', created_by_host TEXT NOT NULL DEFAULT '',
+    updated_by_host TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+    hits INTEGER NOT NULL DEFAULT 0, tokens_burnt_origin INTEGER NOT NULL DEFAULT 0,
+    tokens_saved_total INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS session_confirmations (
+    session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
+  );
+  CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
+  CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+    INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+  END;
+  CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+    INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+  END;
+  CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
+    INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+    INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+  END;
+  INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','3');
+  INSERT OR IGNORE INTO meta(k,v) VALUES('total_origin_tokens_invested','0');
+  INSERT OR IGNORE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0');
+SQL
+
 def kb_path(base, sc)
-  sc == "global" ? File.join(state_dir, "global_kb.json") : File.join(base, ".brk-token-carry", "kb.json")
+  sc == "global" ? File.join(state_dir, "global_kb.db") : File.join(base, ".brk-token-carry", "kb.db")
 end
 
-def load_kb(base, sc)
-  s = sc == "global" ? "global" : "repo"
-  kp = kb_path(base, s)
-  empty = { "schema_version" => 2, "scope" => s, "project" => s == "global" ? "GLOBAL" : File.basename(base), "updated_at" => now_iso, "total_origin_tokens_invested" => 0, "total_carry_forward_tokens_saved" => 0, "entries" => [] }
-  return empty unless File.exist?(kp)
-  d = JSON.parse(File.read(kp, encoding: "UTF-8")) rescue empty
-  d["entries"].is_a?(Array) ? d : empty
+def sql_text(str)
+  s = str.to_s
+  return "''" if s.empty?
+  "CAST(X'#{s.b.unpack1('H*')}' AS TEXT)"
 end
 
-def save_kb(data, base, sc)
-  s = sc == "global" ? "global" : "repo"
-  kp = kb_path(base, s)
-  FileUtils.mkdir_p(File.dirname(kp))
-  data["scope"] = s; data["updated_at"] = now_iso
-  File.write(kp, "#{JSON.pretty_generate(data)}\n", encoding: "UTF-8")
-  kp
+def run_sql(db, sql, as_json = false)
+  FileUtils.mkdir_p(File.dirname(db))
+  args = as_json ? ["sqlite3", "-bail", "-json", db] : ["sqlite3", "-bail", db]
+  out, st = Open3.capture2e(*args, stdin_data: "#{sql}\n")
+  raise "sqlite3 error: #{out.strip}" unless st.success?
+  out.strip
+end
+
+def ensure_db(db)
+  run_sql(db, SQLITE_SCHEMA, false)
+end
+
+def query_rows(db, sql)
+  ensure_db(db)
+  raw = run_sql(db, sql, true)
+  idx = raw.index("[")
+  return [] unless idx
+  JSON.parse(raw[idx..-1]) rescue []
+end
+
+def get_meta(db, key, default = "0")
+  rows = query_rows(db, "SELECT v FROM meta WHERE k=#{sql_text(key)};")
+  rows.empty? ? default : rows.first["v"].to_s
 end
 
 def entry_status(base, e)
-  fh = e["file_hashes"] || {}
+  fh = JSON.parse(e["file_hashes_json"].to_s) rescue {}
   stale = []
   fh.each do |fp, old_h|
     target = Pathname.new(fp).absolute? ? fp : File.join(base, fp)
@@ -313,6 +358,8 @@ end
 def kb_save(key, summary, topic = "general", kind = "fact", files = [], tokens_burnt = 0, root = ".", scope = "repo", host = nil)
   sc = scope == "global" ? "global" : "repo"
   base = File.expand_path(root.to_s.empty? ? "." : root)
+  db = kb_path(base, sc)
+  ensure_db(db)
   ckey = key.to_s.strip.downcase.gsub(/[^a-z0-9._:-]+/, "-").gsub(/\A-+|-+\z/, "")
   ckey = "note" if ckey.empty?
   csum = summary.to_s.strip.gsub(/\s+/, " ")[0, 360]
@@ -323,33 +370,22 @@ def kb_save(key, summary, topic = "general", kind = "fact", files = [], tokens_b
     rels << rel
     fh[rel] = sha12(File.binread(ap)) if File.file?(ap)
   end
-  data = load_kb(base, sc)
   origin = [0, tokens_burnt.to_i].max
   nkind = KIND_ORDER.key?(kind) ? kind : "fact"
-  existing = data["entries"].find { |e| e["key"] == ckey }
-  if existing
-    prev = existing["tokens_burnt_origin"].to_i
-    existing.merge!("topic" => topic, "kind" => nkind, "summary" => csum, "source_files" => rels, "file_hashes" => fh, "scope" => sc, "updated_at" => now_iso, "updated_by_host" => host_tag(host))
-    if origin > prev
-      existing["tokens_burnt_origin"] = origin
-      data["total_origin_tokens_invested"] = data["total_origin_tokens_invested"].to_i + (origin - prev)
-    end
-    action = "updated"; entry = existing
+  now = now_iso; htag = host_tag(host)
+  cur_tot = get_meta(db, "total_origin_tokens_invested", "0").to_i
+  ex = query_rows(db, "SELECT id, tokens_burnt_origin FROM entries WHERE key=#{sql_text(ckey)};")
+  if !ex.empty?
+    eid = ex.first["id"]; prev = ex.first["tokens_burnt_origin"].to_i
+    new_orig = [prev, origin].max
+    run_sql(db, "UPDATE entries SET topic=#{sql_text(topic)},kind=#{sql_text(nkind)},summary=#{sql_text(csum)},source_files_json=#{sql_text(JSON.generate(rels))},file_hashes_json=#{sql_text(JSON.generate(fh))},updated_by_host=#{sql_text(htag)},updated_at=#{sql_text(now)},scope=#{sql_text(sc)},tokens_burnt_origin=#{new_orig} WHERE key=#{sql_text(ckey)}; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested',#{sql_text((cur_tot + [0, new_orig - prev].max).to_s)}); INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at',#{sql_text(now)});", false)
+    "UPDATED [#{sc}] #{eid} (#{ckey}) -> #{db}"
   else
-    action = "saved"
-    entry = { "id" => format("%s_%03d", sc == "global" ? "gkb" : "kb", data["entries"].length + 1), "key" => ckey, "scope" => sc, "topic" => topic, "kind" => nkind, "summary" => csum, "source_files" => rels, "file_hashes" => fh, "created_by_host" => host_tag(host), "updated_at" => now_iso, "hits" => 0, "tokens_burnt_origin" => origin, "tokens_saved_total" => 0 }
-    data["entries"] << entry
-    data["total_origin_tokens_invested"] = data["total_origin_tokens_invested"].to_i + origin
+    cnt = query_rows(db, "SELECT COUNT(*) AS c FROM entries;").first["c"].to_i
+    eid = format("%s_%03d", sc == "global" ? "gkb" : "kb", cnt + 1)
+    run_sql(db, "INSERT INTO entries(id,key,scope,topic,kind,summary,source_files_json,file_hashes_json,created_by_host,updated_by_host,updated_at,hits,tokens_burnt_origin,tokens_saved_total) VALUES(#{sql_text(eid)},#{sql_text(ckey)},#{sql_text(sc)},#{sql_text(topic)},#{sql_text(nkind)},#{sql_text(csum)},#{sql_text(JSON.generate(rels))},#{sql_text(JSON.generate(fh))},#{sql_text(htag)},#{sql_text(htag)},#{sql_text(now)},0,#{origin},0); INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested',#{sql_text((cur_tot + origin).to_s)}); INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at',#{sql_text(now)});", false)
+    "SAVED [#{sc}] #{eid} (#{ckey}) -> #{db}"
   end
-  kp = save_kb(data, base, sc)
-  "#{action.upcase} [#{sc}] #{entry['id']} (#{entry['key']}) -> #{kp}"
-end
-
-def load_scoped(base, scope = "both")
-  list = scope == "repo" ? ["repo"] : scope == "global" ? ["global"] : %w[repo global]
-  stores = {}; items = []
-  list.each { |sc| d = load_kb(base, sc); stores[sc] = d; d["entries"].each { |e| items << [sc, e] } }
-  [items, stores]
 end
 
 def format_scoped(base, items)
@@ -363,59 +399,101 @@ def format_scoped(base, items)
   [lines.join("\n"), origin]
 end
 
-def kb_brief(root = ".", max_chars = 1800, scope = "both", host = nil)
+def kb_confirm(keep, scope = "repo", root = ".", host = nil)
   base = File.expand_path(root.to_s.empty? ? "." : root)
-  items, stores = load_scoped(base, scope)
+  sid = session_id(host)
+  if keep
+    %w[repo global].each do |s|
+      db = kb_path(base, s)
+      next unless File.exist?(db)
+      run_sql(db, "INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(#{sql_text(sid)},#{sql_text(s)},'keep',#{sql_text(now_iso)});", false)
+    end
+    return "CONFIRMED [KEEP | session=#{sid}]\n#{kb_brief(root, 1800, 'both', host, false)}"
+  end
+  targets = scope == "both" ? %w[repo global] : [scope == "global" ? "global" : "repo"]
+  deleted = 0
+  targets.each do |s|
+    db = kb_path(base, s)
+    next unless File.exist?(db)
+    deleted += query_rows(db, "SELECT id FROM entries;").length
+    run_sql(db, "DELETE FROM entries; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(#{sql_text(sid)},#{sql_text(s)},'clean',#{sql_text(now_iso)}); VACUUM;", false)
+  end
+  "CLEANED [session=#{sid} | scope=#{scope} | deleted=#{deleted} entries]"
+end
+
+def kb_brief(root = ".", max_chars = 1800, scope = "both", host = nil, require_confirm = true)
+  base = File.expand_path(root.to_s.empty? ? "." : root)
+  sid = session_id(host)
+  scopes = scope == "repo" ? ["repo"] : scope == "global" ? ["global"] : %w[repo global]
+  items = []; repo_cnt = 0; glob_cnt = 0; fresh = 0; stale = 0; total_saved = 0; unconfirmed = false
+  scopes.each do |sc|
+    db = kb_path(base, sc)
+    next unless File.exist?(db)
+    rows = query_rows(db, "SELECT * FROM entries;")
+    if !rows.empty? && require_confirm
+      unconfirmed = true if query_rows(db, "SELECT decision FROM session_confirmations WHERE session_id=#{sql_text(sid)};").empty?
+    end
+    total_saved += get_meta(db, "total_carry_forward_tokens_saved", "0").to_i
+    rows.each do |r|
+      items << [sc, r]
+      sc == "repo" ? repo_cnt += 1 : glob_cnt += 1
+      entry_status(base, r)[0] == "STALE" ? stale += 1 : fresh += 1
+    end
+  end
+  if require_confirm && unconfirmed && !items.empty?
+    return "[CONFIRM_REQUIRED | session=#{sid} | repo=#{repo_cnt} global=#{glob_cnt} notes (fresh=#{fresh} stale=#{stale})]\nSaved SQLite knowledge exists from previous sessions. Ask the user: 'Continue with saved knowledge?' Then call kb_confirm(keep=true) to load it, or kb_confirm(keep=false, scope=\"repo\") to wipe the DB."
+  end
   return "No KB yet for #{File.basename(base)}." if items.empty?
   items.sort_by! { |sc, e| [sc == "repo" ? 0 : 1, KIND_ORDER[e["kind"]] || 9, -e["hits"].to_i] }
-  chosen = []; used = 0; fresh = 0; stale = 0
+  chosen = []; used = 0
   items.each do |it|
     est = it[1]["key"].length + it[1]["summary"].length + 46
     break if !chosen.empty? && used + est > max_chars
-    entry_status(base, it[1])[0] == "STALE" ? stale += 1 : fresh += 1
     chosen << it; used += est
   end
   body, origin = format_scoped(base, chosen)
   saved = [0, origin - est_tok(body)].max
-  dirty = []
-  chosen.each { |sc, e| e["hits"] = e["hits"].to_i + 1; dirty << sc unless dirty.include?(sc) }
-  dirty.each do |sc|
-    sc_orig = chosen.select { |s, _| s == sc }.inject(0) { |a, (_, e)| a + e["tokens_burnt_origin"].to_i }
-    stores[sc]["total_carry_forward_tokens_saved"] = stores[sc]["total_carry_forward_tokens_saved"].to_i + (saved * sc_orig / origin.to_f).round if origin > 0
-    save_kb(stores[sc], base, sc)
-  end
-  total_all = stores.values.inject(0) { |a, d| a + d["total_carry_forward_tokens_saved"].to_i }
-  out = "[KB BRIEF (#{scope}): #{File.basename(base)} | #{chosen.length}/#{items.length} entries | fresh=#{fresh} stale=#{stale} | total_saved_all_sessions≈#{total_all} tok]\n#{body}"
-  record_telemetry("kb_brief", [out.length, origin * 4].max, out.length, host, "kb-#{scope}", File.basename(base))
+  chosen.each { |sc, e| run_sql(kb_path(base, sc), "UPDATE entries SET hits=hits+1 WHERE key=#{sql_text(e['key'])};", false) }
+  out = "[KB BRIEF (#{scope}, sqlite): #{File.basename(base)} | #{chosen.length}/#{items.length} entries | fresh=#{fresh} stale=#{stale} | total_saved_all_sessions≈#{total_saved + saved} tok]\n#{body}"
+  record_telemetry("kb_brief", [out.length, origin * 4].max, out.length, host, "sqlite-#{scope}", File.basename(base))
   out
 end
 
 def kb_recall(query = "", topic = "", kind = "", max_items = 12, root = ".", scope = "both", host = nil)
   base = File.expand_path(root.to_s.empty? ? "." : root)
-  items, = load_scoped(base, scope)
-  return "Knowledge base empty." if items.empty?
-  terms = query.to_s.downcase.split(/\W+/).reject(&:empty?)
-  picked = items.map do |sc, e|
-    next nil if !topic.to_s.empty? && e["topic"].to_s.downcase != topic.downcase
-    next nil if !kind.to_s.empty? && e["kind"].to_s.downcase != kind.downcase
-    hay = "#{e['key']} #{e['topic']} #{e['summary']}".downcase
-    score = terms.empty? ? 1 : terms.inject(0) { |a, t| a + (e["key"].to_s.downcase.include?(t) ? 2 : (hay.include?(t) ? 1 : 0)) }
-    score > 0 ? [score, sc, e] : nil
-  end.compact.sort_by { |x| -x[0] }.first(max_items).map { |_, sc, e| [sc, e] }
+  scopes = scope == "repo" ? ["repo"] : scope == "global" ? ["global"] : %w[repo global]
+  fts = query.to_s.split(/\W+/).reject(&:empty?).map { |t| "\"#{t}\"" }.join(" OR ")
+  picked = []; total = 0
+  scopes.each do |sc|
+    db = kb_path(base, sc)
+    next unless File.exist?(db)
+    total += query_rows(db, "SELECT id FROM entries;").length
+    wh = ""
+    wh += " AND LOWER(e.topic)=LOWER(#{sql_text(topic)})" unless topic.to_s.empty?
+    wh += " AND LOWER(e.kind)=LOWER(#{sql_text(kind)})" unless kind.to_s.empty?
+    sql = fts.empty? ? "SELECT e.* FROM entries e WHERE 1=1#{wh} ORDER BY e.hits DESC LIMIT #{max_items};" : "SELECT e.* FROM entries_fts JOIN entries e ON e.rowid=entries_fts.rowid WHERE entries_fts MATCH #{sql_text(fts)}#{wh} ORDER BY bm25(entries_fts), e.hits DESC LIMIT #{max_items};"
+    query_rows(db, sql).each { |r| picked << [sc, r] }
+  end
+  return "Knowledge base empty." if total == 0
   return "No KB entries matched query='#{query}'." if picked.empty?
-  body, origin = format_scoped(base, picked)
-  out = "[KB RECALL (#{scope}): #{picked.length}/#{items.length} entries | origin_invested≈#{origin} tok | carry_saved≈#{[0, origin - est_tok(body)].max} tok]\n#{body}"
-  record_telemetry("kb_recall", [out.length, origin * 4].max, out.length, host, "kb-#{scope}", query)
+  body, origin = format_scoped(base, picked.first(max_items))
+  out = "[KB RECALL (#{scope}): #{[picked.length, max_items].min}/#{total} entries | origin_invested≈#{origin} tok | carry_saved≈#{[0, origin - est_tok(body)].max} tok]\n#{body}"
+  record_telemetry("kb_recall", [out.length, origin * 4].max, out.length, host, "sqlite-#{scope}", query)
   out
 end
 
 def kb_export(root = ".", scope = "both", _max_chars = 2400, host = nil)
   base = File.expand_path(root.to_s.empty? ? "." : root)
-  items, = load_scoped(base, scope)
+  items = []
+  (scope == "repo" ? ["repo"] : scope == "global" ? ["global"] : %w[repo global]).each do |sc|
+    db = kb_path(base, sc)
+    next unless File.exist?(db)
+    query_rows(db, "SELECT * FROM entries;").each { |r| items << [sc, r] }
+  end
   return "No KB entries found for #{File.basename(base)}." if items.empty?
   body, origin = format_scoped(base, items.first(20))
   card = "# brk-token-carry Knowledge Card — #{File.basename(base)} (scope=#{scope})\n> Paste once into ANY model.\n\n#{body}\n"
-  record_telemetry("kb_export", [card.length, origin * 4].max, card.length, host, "kb-export-#{scope}", File.basename(base))
+  record_telemetry("kb_export", [card.length, origin * 4].max, card.length, host, "sqlite-export-#{scope}", File.basename(base))
   card
 end
 
@@ -424,11 +502,11 @@ def kb_delete(key_or_id, root = ".", scope = "repo")
   list = scope == "both" ? %w[repo global] : [scope == "global" ? "global" : "repo"]
   removed = false
   list.each do |sc|
-    d = load_kb(base, sc)
-    kept = d["entries"].reject { |e| e["key"] == key_or_id || e["id"] == key_or_id }
-    if kept.length < d["entries"].length
-      d["entries"] = kept; save_kb(d, base, sc); removed = true
-    end
+    db = kb_path(base, sc)
+    next unless File.exist?(db)
+    before = query_rows(db, "SELECT id FROM entries;").length
+    run_sql(db, "DELETE FROM entries WHERE key=#{sql_text(key_or_id)} OR id=#{sql_text(key_or_id)};", false)
+    removed = true if query_rows(db, "SELECT id FROM entries;").length < before
   end
   removed
 end
@@ -489,7 +567,8 @@ def run_worker(task, text = "", file_path = "", backend = "auto", host = nil)
 end
 
 TOOLS = [
-  { "name" => "kb_brief", "description" => "Return compact repo + global KB card with FRESH/STALE tags.", "inputSchema" => { "type" => "object", "properties" => { "root" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "max_chars" => { "type" => "integer" } } } },
+  { "name" => "kb_brief", "description" => "Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet.", "inputSchema" => { "type" => "object", "properties" => { "root" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "max_chars" => { "type" => "integer" }, "require_confirm" => { "type" => "boolean" } } } },
+  { "name" => "kb_confirm", "description" => "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false).", "inputSchema" => { "type" => "object", "properties" => { "keep" => { "type" => "boolean" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "root" => { "type" => "string" } }, "required" => ["keep"] } },
   { "name" => "kb_save", "description" => "Save verified fact/arch/gotcha/command with SHA-256 hashes.", "inputSchema" => { "type" => "object", "properties" => { "key" => { "type" => "string" }, "summary" => { "type" => "string" }, "topic" => { "type" => "string" }, "kind" => { "type" => "string", "enum" => %w[fact arch gotcha command] }, "scope" => { "type" => "string", "enum" => %w[repo global] }, "source_files" => { "type" => "array" }, "tokens_burnt" => { "type" => "integer" }, "root" => { "type" => "string" } }, "required" => %w[key summary] } },
   { "name" => "kb_recall", "description" => "Search persisted knowledge entries.", "inputSchema" => { "type" => "object", "properties" => { "query" => { "type" => "string" }, "topic" => { "type" => "string" }, "kind" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "max_items" => { "type" => "integer" }, "root" => { "type" => "string" } } } },
   { "name" => "kb_export", "description" => "Export Markdown Knowledge Card for non-MCP chats.", "inputSchema" => { "type" => "object", "properties" => { "root" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "max_chars" => { "type" => "integer" } } } },
@@ -504,7 +583,8 @@ TOOLS = [
 
 def call_tool(name, a)
   case name
-  when "kb_brief" then [kb_brief(a["root"] || ".", (a["max_chars"] || 1800).to_i, a["scope"] || "both"), false]
+  when "kb_brief" then [kb_brief(a["root"] || ".", (a["max_chars"] || 1800).to_i, a["scope"] || "both", nil, a["require_confirm"] != false), false]
+  when "kb_confirm" then [kb_confirm(!!a["keep"], a["scope"] || "repo", a["root"] || "."), false]
   when "kb_save" then [kb_save(a["key"], a["summary"], a["topic"] || "general", a["kind"] || "fact", a["source_files"], a["tokens_burnt"] || 0, a["root"] || ".", a["scope"] || "repo"), false]
   when "kb_recall" then [kb_recall(a["query"] || "", a["topic"] || "", a["kind"] || "", (a["max_items"] || 12).to_i, a["root"] || ".", a["scope"] || "both"), false]
   when "kb_export" then [kb_export(a["root"] || ".", a["scope"] || "both", (a["max_chars"] || 2400).to_i), false]
@@ -573,7 +653,9 @@ when "metrics" then puts session_metrics(flag_val(ARGV, "--root", "."), flag_val
 when "kb"
   act = ARGV[1]
   case act
-  when "brief" then puts kb_brief(flag_val(ARGV, "--root", "."), flag_val(ARGV, "--max-chars", "1800").to_i, flag_val(ARGV, "--scope", "both"))
+  when "brief" then puts kb_brief(flag_val(ARGV, "--root", "."), flag_val(ARGV, "--max-chars", "1800").to_i, flag_val(ARGV, "--scope", "both"), nil, !ARGV.include?("--skip-confirm"))
+  when "confirm" then puts kb_confirm(ARGV.include?("--keep") && !ARGV.include?("--clean"), flag_val(ARGV, "--scope", "repo"), flag_val(ARGV, "--root", "."))
+  when "clean" then puts kb_confirm(false, flag_val(ARGV, "--scope", "repo"), flag_val(ARGV, "--root", "."))
   when "save" then puts kb_save(ARGV[2], ARGV[3], flag_val(ARGV, "--topic", "general"), flag_val(ARGV, "--kind", "fact"), flag_val(ARGV, "--files", "").split(",").reject(&:empty?), flag_val(ARGV, "--tokens-burnt", "0").to_i, flag_val(ARGV, "--root", "."), flag_val(ARGV, "--scope", "repo"))
   when "recall" then puts kb_recall((ARGV[2] && !ARGV[2].start_with?("--")) ? ARGV[2] : "", flag_val(ARGV, "--topic", ""), flag_val(ARGV, "--kind", ""), flag_val(ARGV, "--max-items", "12").to_i, flag_val(ARGV, "--root", "."), flag_val(ARGV, "--scope", "both"))
   when "export" then puts kb_export(flag_val(ARGV, "--root", "."), flag_val(ARGV, "--scope", "both"), flag_val(ARGV, "--max-chars", "2400").to_i)

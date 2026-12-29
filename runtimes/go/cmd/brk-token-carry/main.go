@@ -38,7 +38,8 @@ func toolsList() []map[string]any {
 	scopeRepo := map[string]any{"type": "string", "enum": []string{"repo", "global"}, "default": "repo"}
 	scopeDel := map[string]any{"type": "string", "enum": []string{"repo", "global", "both"}, "default": "repo"}
 	return []map[string]any{
-		{"name": "kb_brief", "description": "FIRST CALL IN A NEW SESSION: Return compact repo + global KB card with FRESH/STALE file-hash tags.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"root": map[string]any{"type": "string", "default": "."}, "scope": scopeBoth, "max_chars": map[string]any{"type": "integer", "default": 1800}}}},
+		{"name": "kb_brief", "description": "FIRST CALL IN A NEW SESSION: Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"root": map[string]any{"type": "string", "default": "."}, "scope": scopeBoth, "max_chars": map[string]any{"type": "integer", "default": 1800}, "require_confirm": map[string]any{"type": "boolean", "default": true}}}},
+		{"name": "kb_confirm", "description": "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"keep": map[string]any{"type": "boolean"}, "scope": scopeDel, "root": map[string]any{"type": "string", "default": "."}}, "required": []string{"keep"}}},
 		{"name": "kb_save", "description": "Persist verified fact/arch/gotcha/command into repo or global KB with SHA-256 hashes.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"key": map[string]any{"type": "string"}, "summary": map[string]any{"type": "string"}, "topic": map[string]any{"type": "string", "default": "general"}, "kind": map[string]any{"type": "string", "enum": []string{"fact", "arch", "gotcha", "command"}, "default": "fact"}, "scope": scopeRepo, "source_files": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "tokens_burnt": map[string]any{"type": "integer", "default": 0}, "root": map[string]any{"type": "string", "default": "."}}, "required": []string{"key", "summary"}}},
 		{"name": "kb_recall", "description": "Search persisted cross-session knowledge entries across repo and/or global KB.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string", "default": ""}, "topic": map[string]any{"type": "string", "default": ""}, "kind": map[string]any{"type": "string", "default": ""}, "scope": scopeBoth, "max_items": map[string]any{"type": "integer", "default": 12}, "root": map[string]any{"type": "string", "default": "."}}}},
 		{"name": "kb_export", "description": "Export compact Markdown Knowledge Card for ANY chat or non-MCP model.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"root": map[string]any{"type": "string", "default": "."}, "scope": scopeBoth, "max_chars": map[string]any{"type": "integer", "default": 2400}}}},
@@ -54,7 +55,9 @@ func toolsList() []map[string]any {
 func callTool(name string, a map[string]any) (string, bool) {
 	switch name {
 	case "kb_brief":
-		return core.KBBrief(strArg(a, "root", "."), intArg(a, "max_chars", 1800), strArg(a, "scope", "both"), ""), false
+		return core.KBBriefOpt(strArg(a, "root", "."), intArg(a, "max_chars", 1800), strArg(a, "scope", "both"), "", boolArg(a, "require_confirm", true)), false
+	case "kb_confirm":
+		return core.KBConfirm(boolArg(a, "keep", true), strArg(a, "scope", "repo"), strArg(a, "root", "."), ""), false
 	case "kb_save":
 		var files []string
 		if raw, ok := a["source_files"].([]any); ok {
@@ -287,7 +290,11 @@ func main() {
 		switch act {
 		case "brief":
 			mc, _ := strconv.Atoi(flagVal(kr, "--max-chars", "1800"))
-			fmt.Println(core.KBBrief(root, mc, flagVal(kr, "--scope", "both"), host))
+			fmt.Println(core.KBBriefOpt(root, mc, flagVal(kr, "--scope", "both"), host, !hasFlag(kr, "--skip-confirm")))
+		case "confirm":
+			fmt.Println(core.KBConfirm(hasFlag(kr, "--keep") && !hasFlag(kr, "--clean"), flagVal(kr, "--scope", "repo"), root, host))
+		case "clean":
+			fmt.Println(core.KBConfirm(false, flagVal(kr, "--scope", "repo"), root, host))
 		case "save":
 			pos := posArgs(kr, "--topic", "--kind", "--scope", "--files", "--tokens-burnt", "--root", "--host")
 			if len(pos) < 2 {

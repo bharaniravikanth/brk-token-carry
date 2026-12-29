@@ -195,6 +195,7 @@ class TestBrkTokenCarry(unittest.TestCase):
             tool_names,
             [
                 "kb_brief",
+                "kb_confirm",
                 "kb_save",
                 "kb_recall",
                 "kb_export",
@@ -236,16 +237,20 @@ class TestBrkTokenCarry(unittest.TestCase):
             host="kiro",
         )
 
-        # Simulated Session 2 in another repo -> still carries forward GLOBAL knowledge!
+        # Simulated Session 2 in another repo -> still carries forward GLOBAL knowledge after confirmation!
         other_repo = self.tmp_path / "other_project"
         other_repo.mkdir()
-        other_brief = knowledge_store.kb_brief(root=other_repo, scope="both", host="copilot")
+        other_pending = knowledge_store.kb_brief(root=other_repo, scope="both", host="copilot", session_id="s2-other")
+        self.assertIn("CONFIRM_REQUIRED", other_pending)
+        other_brief = knowledge_store.kb_confirm(True, scope="both", root=other_repo, session_id="s2-other", host="copilot")["brief"]
         self.assertIn("[GLOBAL]", other_brief)
         self.assertIn("global-style", other_brief)
         self.assertNotIn("auth-flow", other_brief)
 
-        # Original repo brief merges BOTH repo + global
-        brief = knowledge_store.kb_brief(root=self.tmp_path, scope="both", host="kiro")
+        # Original repo brief requires confirm on new session, then merges BOTH repo + global
+        pending = knowledge_store.kb_brief(root=self.tmp_path, scope="both", host="kiro", session_id="s3-orig")
+        self.assertIn("CONFIRM_REQUIRED", pending)
+        brief = knowledge_store.kb_confirm(True, scope="both", root=self.tmp_path, session_id="s3-orig", host="kiro")["brief"]
         self.assertIn("[REPO]", brief)
         self.assertIn("[GLOBAL]", brief)
         self.assertIn("fresh=2 stale=0", brief)
@@ -270,6 +275,40 @@ class TestBrkTokenCarry(unittest.TestCase):
         self.assertTrue(knowledge_store.kb_delete("auth-flow", root=self.tmp_path, scope="repo"))
         self.assertTrue(knowledge_store.kb_delete("global-style", root=self.tmp_path, scope="global"))
         self.assertFalse(knowledge_store.kb_delete("global-style", root=self.tmp_path, scope="both"))
+
+    def test_sqlite_json_migration_and_clean_on_no(self) -> None:
+        from brk_token_carry import knowledge_store
+        legacy_dir = self.tmp_path / ".brk-token-carry"
+        legacy_dir.mkdir(parents=True)
+        (legacy_dir / "kb.json").write_text(json.dumps({
+            "schema_version": 2,
+            "total_origin_tokens_invested": 5000,
+            "total_carry_forward_tokens_saved": 12000,
+            "entries": [{
+                "id": "kb_001", "key": "legacy-note", "scope": "repo", "topic": "arch",
+                "kind": "arch", "summary": "Migrated from JSON into SQLite FTS5.",
+                "source_files": [], "file_hashes": {}, "hits": 2, "tokens_burnt_origin": 5000,
+            }],
+        }), encoding="utf-8")
+
+        # Save a global entry too — wiping repo only must NOT delete global!
+        knowledge_store.kb_save("keep-global", "Global rule survives repo clean.", scope="global", root=self.tmp_path, host="python")
+
+        st = knowledge_store.kb_status(self.tmp_path, scope="both", session_id="fresh-sess")
+        self.assertTrue(st["needs_confirm"])
+        self.assertEqual(st["repo_entries"], 1)
+        self.assertEqual(st["global_entries"], 1)
+
+        # User answers "No" on default scope="repo" -> cleans repo SQLite DB only
+        wiped = knowledge_store.kb_confirm(False, scope="repo", root=self.tmp_path, session_id="fresh-sess", host="python")
+        self.assertEqual(wiped["action"], "cleaned")
+        self.assertEqual(wiped["deleted"], 1)
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="repo")["entries"]), 0)
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="global")["entries"]), 1)
+
+        # Re-opening repo DB must NOT resurrect migrated legacy kb.json
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="repo")["entries"]), 0)
+
 
     def test_local_worker_openai_compat_routing(self) -> None:
         from brk_token_carry import local_worker, telemetry

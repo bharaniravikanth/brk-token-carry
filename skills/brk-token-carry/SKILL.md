@@ -13,7 +13,7 @@ description: >-
 Keep context small and don't re-learn the same codebase twice.
 
 ## How to use it in a session
-1. Call `kb_brief(scope="both")` first. Trust `[FRESH]` lines instead of re-reading those files; only open files listed under `[STALE]`.
+1. Call `kb_brief(scope="both")` first. If it returns `CONFIRM_REQUIRED`, ask the user whether to continue with saved SQLite knowledge (`kb.db` + `global_kb.db`). Call `kb_confirm(keep=true)` to load it, or `kb_confirm(keep=false, scope="repo")` to wipe the repo DB (`scope="both"` wipes global notes too). Once loaded, trust `[FRESH]` lines; only open files listed under `[STALE]`.
 2. When you work out a non-obvious command, endpoint, or gotcha, save one short note via `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)`. Use `global` for conventions that apply across repos.
 3. For web chats with no MCP support, run `kb_export(scope="both")` and paste the short Markdown card.
 4. Keep `.claudeignore`, `.geminiignore`, `.copilotignore`, and `.kiroignore` blocking binaries, media, `target/`, `build/`, `node_modules/`, and `.env*`.

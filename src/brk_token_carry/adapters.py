@@ -54,7 +54,7 @@ animation-toolkits/
 """
 
 CORE_RULES = """# brk-token-carry Core Rules (keep <= 40 lines to save prompt tokens every turn)
-1. START EVERY SESSION by calling `kb_brief` (merges repo + global KB across ALL 4 hosts & runtimes).
+1. START EVERY SESSION by calling `kb_brief`. If it returns `CONFIRM_REQUIRED`, ASK the user whether to continue with saved SQLite knowledge, then call `kb_confirm(keep=true)` or `kb_confirm(keep=false, scope="repo")`.
 2. Persist verified facts, commands, arch notes & gotchas via `kb_save` (`scope="global"` for cross-repo facts).
 3. Only re-read files flagged `[STALE]` by `kb_brief`/`kb_recall`; call `repo_map` before reading unfamiliar dirs.
 4. Call `read_slice(path, start, end)` instead of dumping full files; skip `UNCHANGED` cached slices.
@@ -87,7 +87,7 @@ description: >-
 
 Keep context small and don't re-learn the same codebase twice.
 
-1. Call `kb_brief(scope="both")` first. Trust `[FRESH]` lines; only re-read files listed under `[STALE]`.
+1. Call `kb_brief(scope="both")` first. If it returns `CONFIRM_REQUIRED`, ask the user if they want to continue with saved SQLite knowledge, then call `kb_confirm(keep=true)` to load it or `kb_confirm(keep=false, scope="repo")` to clean the DB (`scope="both"` wipes global notes too). Once confirmed, trust `[FRESH]` lines; only re-read files listed under `[STALE]`.
 2. When you work out a non-obvious command, endpoint, or gotcha, save a short note via `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)`.
 3. For web chats without MCP support, run `kb_export(scope="both")` and paste the short Markdown card.
 4. Keep `.claudeignore`, `.geminiignore`, `.copilotignore`, and `.kiroignore` blocking binaries, media, `target/`, `build/`, `node_modules/`, and `.env*`.

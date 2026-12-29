@@ -111,7 +111,36 @@ def cmd_ui(args: argparse.Namespace) -> int:
 def cmd_kb(args: argparse.Namespace) -> int:
     act = args.kb_action
     if act == "brief":
-        print(knowledge_store.kb_brief(args.root, max_chars=args.max_chars, scope=args.scope, host=args.host))
+        print(knowledge_store.kb_brief(args.root, max_chars=args.max_chars, scope=args.scope, host=args.host, require_confirm=not args.skip_confirm))
+        return 0
+    if act == "check":
+        st = knowledge_store.kb_status(args.root, scope=args.scope, session_id=args.session, host=args.host)
+        if st["repo_entries"] + st["global_entries"] == 0:
+            print("No saved knowledge in SQLite yet.")
+            return 0
+        print(f"Found saved SQLite knowledge (session={st['session_id']}): repo={st['repo_entries']} global={st['global_entries']} (fresh={st['fresh']} stale={st['stale']})")
+        ans = input("Continue with saved knowledge? [y = keep & use / n = clean repo DB]: ").strip().lower()
+        if ans in ("y", "yes"):
+            res = knowledge_store.kb_confirm(True, scope="both", root=args.root, session_id=args.session, host=args.host)
+            print(res["brief"])
+        else:
+            wipe_scope = args.clean_scope
+            res = knowledge_store.kb_confirm(False, scope=wipe_scope, root=args.root, session_id=args.session, host=args.host)
+            print(f"Cleaned {res['deleted']} entry(ies) from scope={res['scope']}.")
+        return 0
+    if act == "confirm":
+        if args.keep == args.clean:
+            print("Pass exactly one of --keep or --clean.", file=sys.stderr)
+            return 2
+        res = knowledge_store.kb_confirm(bool(args.keep), scope=args.scope, root=args.root, session_id=args.session, host=args.host)
+        if res["action"] == "kept":
+            print(res["brief"])
+        else:
+            print(f"Cleaned {res['deleted']} entry(ies) from scope={res['scope']} (session={res['session_id']}).")
+        return 0
+    if act == "clean":
+        res = knowledge_store.kb_clean(scope=args.scope, root=args.root, host=args.host)
+        print(f"Cleaned {res['deleted']} entry(ies) from scopes: {', '.join(res['scopes'])}.")
         return 0
     if act == "save":
         files = [f.strip() for f in (args.files or "").split(",") if f.strip()]
@@ -247,8 +276,32 @@ def main() -> None:
     kb_b.add_argument("--root", default=".")
     kb_b.add_argument("--scope", choices=["repo", "global", "both"], default="both")
     kb_b.add_argument("--max-chars", type=int, default=1800)
+    kb_b.add_argument("--skip-confirm", action="store_true")
     kb_b.add_argument("--host", default="cli")
     kb_b.set_defaults(func=cmd_kb)
+
+    kb_chk = ksub.add_parser("check", help="Interactive per-session confirm prompt (keep or clean SQLite DB)")
+    kb_chk.add_argument("--root", default=".")
+    kb_chk.add_argument("--scope", choices=["repo", "global", "both"], default="both")
+    kb_chk.add_argument("--clean-scope", choices=["repo", "global", "both"], default="repo")
+    kb_chk.add_argument("--session", default=None)
+    kb_chk.add_argument("--host", default="cli")
+    kb_chk.set_defaults(func=cmd_kb)
+
+    kb_cf = ksub.add_parser("confirm", help="Non-interactive per-session keep/clean confirmation")
+    kb_cf.add_argument("--keep", action="store_true")
+    kb_cf.add_argument("--clean", action="store_true")
+    kb_cf.add_argument("--scope", choices=["repo", "global", "both"], default="repo")
+    kb_cf.add_argument("--root", default=".")
+    kb_cf.add_argument("--session", default=None)
+    kb_cf.add_argument("--host", default="cli")
+    kb_cf.set_defaults(func=cmd_kb)
+
+    kb_cl = ksub.add_parser("clean", help="Wipe saved SQLite knowledge and VACUUM")
+    kb_cl.add_argument("--scope", choices=["repo", "global", "both"], default="repo")
+    kb_cl.add_argument("--root", default=".")
+    kb_cl.add_argument("--host", default="cli")
+    kb_cl.set_defaults(func=cmd_kb)
 
     kb_s = ksub.add_parser("save", help="Save/update a verified reusable fact")
     kb_s.add_argument("key")

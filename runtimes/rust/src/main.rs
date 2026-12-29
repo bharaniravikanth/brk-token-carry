@@ -23,7 +23,8 @@ fn tools_list() -> Val {
         json::obj(vec![("name", Val::Str(name.into())), ("description", Val::Str(desc.into())), ("inputSchema", json::obj(s))])
     };
     Val::Arr(vec![
-        mk("kb_brief", "FIRST CALL IN A NEW SESSION: Compact repo + global KB card with FRESH/STALE file-hash tags.", vec![("root", json::obj(vec![("type", Val::Str("string".into()))])), ("scope", scope_both.clone()), ("max_chars", json::obj(vec![("type", Val::Str("integer".into()))]))], vec![]),
+        mk("kb_brief", "FIRST CALL IN A NEW SESSION: Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet.", vec![("root", json::obj(vec![("type", Val::Str("string".into()))])), ("scope", scope_both.clone()), ("max_chars", json::obj(vec![("type", Val::Str("integer".into()))])), ("require_confirm", json::obj(vec![("type", Val::Str("boolean".into()))]))], vec![]),
+        mk("kb_confirm", "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false).", vec![("keep", json::obj(vec![("type", Val::Str("boolean".into()))])), ("scope", scope_del.clone()), ("root", json::obj(vec![("type", Val::Str("string".into()))]))], vec!["keep"]),
         mk("kb_save", "Persist verified fact/arch/gotcha/command into repo or global KB with SHA-256 hashes.", vec![("key", json::obj(vec![("type", Val::Str("string".into()))])), ("summary", json::obj(vec![("type", Val::Str("string".into()))])), ("topic", json::obj(vec![("type", Val::Str("string".into()))])), ("kind", json::obj(vec![("type", Val::Str("string".into())), ("enum", str_arr(&["fact","arch","gotcha","command"]))])), ("scope", scope_repo), ("source_files", json::obj(vec![("type", Val::Str("array".into()))])), ("tokens_burnt", json::obj(vec![("type", Val::Str("integer".into()))])), ("root", json::obj(vec![("type", Val::Str("string".into()))]))], vec!["key", "summary"]),
         mk("kb_recall", "Search persisted cross-session knowledge entries across repo and/or global KB.", vec![("query", json::obj(vec![("type", Val::Str("string".into()))])), ("topic", json::obj(vec![("type", Val::Str("string".into()))])), ("kind", json::obj(vec![("type", Val::Str("string".into()))])), ("scope", scope_both.clone()), ("max_items", json::obj(vec![("type", Val::Str("integer".into()))])), ("root", json::obj(vec![("type", Val::Str("string".into()))]))], vec![]),
         mk("kb_export", "Export compact Markdown Knowledge Card for ANY chat or non-MCP model.", vec![("root", json::obj(vec![("type", Val::Str("string".into()))])), ("scope", scope_both), ("max_chars", json::obj(vec![("type", Val::Str("integer".into()))]))], vec![]),
@@ -38,7 +39,8 @@ fn tools_list() -> Val {
 
 fn call_tool(name: &str, a: &Val) -> (String, bool) {
     match name {
-        "kb_brief" => (kb::kb_brief(a.str_or("root", "."), a.i64_or("max_chars", 1800) as usize, a.str_or("scope", "both"), ""), false),
+        "kb_brief" => (kb::kb_brief_opt(a.str_or("root", "."), a.i64_or("max_chars", 1800) as usize, a.str_or("scope", "both"), "", a.bool_or("require_confirm", true)), false),
+        "kb_confirm" => (kb::kb_confirm(a.bool_or("keep", true), a.str_or("scope", "repo"), a.str_or("root", "."), ""), false),
         "kb_save" => {
             let files: Vec<String> = a.get("source_files").and_then(|v| v.as_arr()).map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
             match kb::kb_save(a.str_or("key", ""), a.str_or("summary", ""), a.str_or("topic", "general"), a.str_or("kind", "fact"), &files, a.i64_or("tokens_burnt", 0), a.str_or("root", "."), a.str_or("scope", "repo"), "") {
@@ -189,7 +191,9 @@ fn main() {
             let kr = &rest[1..];
             let root = flag_val(kr, "--root", ".");
             match act {
-                "brief" => println!("{}", kb::kb_brief(root, flag_val(kr, "--max-chars", "1800").parse().unwrap_or(1800), flag_val(kr, "--scope", "both"), host)),
+                "brief" => println!("{}", kb::kb_brief_opt(root, flag_val(kr, "--max-chars", "1800").parse().unwrap_or(1800), flag_val(kr, "--scope", "both"), host, !has_flag(kr, "--skip-confirm"))),
+                "confirm" => println!("{}", kb::kb_confirm(has_flag(kr, "--keep") && !has_flag(kr, "--clean"), flag_val(kr, "--scope", "repo"), root, host)),
+                "clean" => println!("{}", kb::kb_confirm(false, flag_val(kr, "--scope", "repo"), root, host)),
                 "save" => {
                     let pos = pos_args(kr, &["--topic", "--kind", "--scope", "--files", "--tokens-burnt", "--root", "--host"]);
                     if pos.len() < 2 { eprintln!("Usage: kb save <key> <summary>"); std::process::exit(2); }

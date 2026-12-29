@@ -103,37 +103,17 @@ Because nothing is sent over a network port between your editor and the server (
 
 Everything lives locally in two folders: `<your-repo>/.brk-token-carry/` (project-scoped) and `~/.brk-token-carry/` (overridable with `BRK_TOKEN_CARRY_HOME`).
 
-### `<repo>/.brk-token-carry/kb.json` (and `~/.brk-token-carry/global_kb.json`)
-```json
-{
-  "schema_version": 2,
-  "scope": "repo",
-  "project": "orders-service",
-  "updated_at": "2026-12-29T07:35:00Z",
-  "total_origin_tokens_invested": 12000,
-  "total_carry_forward_tokens_saved": 34550,
-  "entries": [
-    {
-      "id": "kb_001",
-      "key": "orders-api",
-      "scope": "repo",
-      "topic": "orders",
-      "kind": "arch",
-      "summary": "GET /orders/{id} in OrderController delegates to OrderService.findById().",
-      "source_files": ["src/main/java/OrderController.java"],
-      "file_hashes": {
-        "src/main/java/OrderController.java": "9f8e7d6c5b4a"
-      },
-      "created_by_host": "kiro",
-      "updated_at": "2026-12-29T07:35:00Z",
-      "hits": 3,
-      "tokens_burnt_origin": 12000,
-      "tokens_saved_total": 22500
-    }
-  ]
-}
-```
-Notice there are no secrets in `kb.json`. You can leave it local or commit it so teammates share the same project notes across editors. `global_kb.json` uses the exact same schema (IDs prefixed `gkb_`).
+### `<repo>/.brk-token-carry/kb.db` (and `~/.brk-token-carry/global_kb.db`)
+
+Knowledge is stored in **SQLite (WAL mode + FTS5 full-text search)** — chosen because it's **language-neutral** (Python `sqlite3`, Node `node:sqlite`, and OS `sqlite3` CLI all read/write the exact same `.db` file) and **model-neutral** (BM25 keyword search has zero embedding-model lock-in). Any older `kb.json` / `global_kb.json` is imported automatically once.
+
+Tables inside each `.db` file:
+- `meta` — `schema_version` (`3`), `total_origin_tokens_invested`, `total_carry_forward_tokens_saved`, `migrated_from_json`.
+- `entries` — `id`, `key`, `scope`, `topic`, `kind`, `summary`, `source_files_json`, `file_hashes_json`, `created_by_host`, `updated_by_host`, `updated_at`, `hits`, `tokens_burnt_origin`, `tokens_saved_total`.
+- `entries_fts` — FTS5 virtual table kept in sync via insert/update/delete triggers for BM25 ranking in `kb_recall`.
+- `session_confirmations` — stores each `session_id`'s answer (`keep` or `clean`) to **"Continue with saved knowledge?"**.
+
+There are no secrets in `kb.db`. When a new session starts and saved notes exist, `kb_brief` returns **`CONFIRM_REQUIRED`** instead of dumping old notes until the user chooses **Yes** (`kb_confirm(keep=true)`) or **No** (`kb_confirm(keep=false, scope="repo")` — deletes rows and runs `VACUUM`; pass `scope="both"` to wipe global notes too). In the Comfy Token Board UI, the same confirmation appears as an in-page banner/modal.
 
 ### `~/.brk-token-carry/slice_cache.json`
 ```json

@@ -111,19 +111,9 @@ def build_snapshot(
         hb["burnt"] += e["burnt"]
         hb["saved"] += e["saved"]
 
-    # Persistent KB summary (repo + global)
+    # Persistent SQLite KB summary (repo + global) + per-session confirmation status
     base = Path(root).expanduser().resolve()
-    repo_kb = knowledge_store.load_kb(base, scope="repo")
-    glob_kb = knowledge_store.load_kb(base, scope="global")
-    kb_fresh = kb_stale = 0
-    for sc, store in (("repo", repo_kb), ("global", glob_kb)):
-        for entry in store.get("entries", []):
-            st, _ = knowledge_store._entry_status(base, entry)
-            if st == "STALE":
-                kb_stale += 1
-            else:
-                kb_fresh += 1
-
+    kb_st = knowledge_store.kb_status(base, scope="both", session_id=None if selected_id == "all" else selected_id)
     recent = list(reversed(filtered_events[-18:]))
     return {
         "project": base.name,
@@ -141,12 +131,14 @@ def build_snapshot(
             "hosts": hosts,
         },
         "kb": {
-            "repo_entries": len(repo_kb.get("entries", [])),
-            "global_entries": len(glob_kb.get("entries", [])),
-            "fresh": kb_fresh,
-            "stale": kb_stale,
-            "total_saved_all_sessions": int(repo_kb.get("total_carry_forward_tokens_saved", 0))
-            + int(glob_kb.get("total_carry_forward_tokens_saved", 0)),
+            "repo_entries": kb_st["repo_entries"],
+            "global_entries": kb_st["global_entries"],
+            "fresh": kb_st["fresh"],
+            "stale": kb_st["stale"],
+            "needs_confirm": kb_st["needs_confirm"],
+            "active_session_id": kb_st["session_id"],
+            "engine": kb_st["engine"],
+            "total_saved_all_sessions": kb_st["total_saved_all_sessions"],
         },
         "by_tool": by_tool,
         "by_host": by_host,
@@ -348,6 +340,21 @@ HTML_TEMPLATE = r"""<!doctype html>
   </div>
 
   <div class="session-chips" id="sessionChips"></div>
+
+  <!-- Per-session SQLite KB confirmation banner (language, model & OS neutral) -->
+  <div id="confirmBanner" style="display:none; margin-bottom:18px; background:rgba(37,41,54,0.96); border:1px solid #c4b5fd; border-radius:16px; padding:14px 18px; box-shadow:0 12px 28px rgba(0,0,0,0.32); align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+    <div>
+      <div style="font-size:13.5px; font-weight:700; color:#e9d5ff; margin-bottom:3px;">Continue with saved knowledge?</div>
+      <div id="confirmText" style="font-size:12.5px; color:#b8c0d4;"></div>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+      <label style="font-size:12px; color:#b8c0d4; display:flex; align-items:center; gap:5px; cursor:pointer;">
+        <input type="checkbox" id="alsoCleanGlobal" /> Also clear global notes if cleaning
+      </label>
+      <button id="confirmKeepBtn" style="background:rgba(110,231,183,0.16); border-color:#6ee7b7; color:#6ee7b7; font-weight:600;">Yes, Keep &amp; Use</button>
+      <button id="confirmCleanBtn" style="background:rgba(252,165,165,0.14); border-color:#fca5a5; color:#fca5a5; font-weight:600;">No, Clean DB</button>
+    </div>
+  </div>
 
   <!-- Comfy-style connected node graph -->
   <div class="canvas-wrap" id="canvasWrap">
@@ -553,7 +560,15 @@ function render(data) {
     `<div class="pill"><span>${esc(h)}</span><span>· burnt ${fmt(b.burnt)}</span><b>saved ${fmt(b.saved)}</b></div>`
   ).join("") : `<span class="kpi-sub">No hosts logged yet.</span>`;
 
-  el("kbDetail").innerHTML = `Carry-forward savings across all sessions: <b style="color:var(--kb)">${fmt(kb.total_saved_all_sessions)} est. tokens</b> · Fresh notes: <b style="color:var(--saved)">${kb.fresh}</b> · Stale notes: <b style="color:${kb.stale?'var(--danger)':'var(--muted)'}">${kb.stale}</b>`;
+  el("kbDetail").innerHTML = `Engine: <b style="color:var(--kb)">${esc(kb.engine || "sqlite (WAL + FTS5)")}</b> · Carry-forward savings: <b style="color:var(--kb)">${fmt(kb.total_saved_all_sessions)} est. tok</b> · Fresh: <b style="color:var(--saved)">${kb.fresh}</b> · Stale: <b style="color:${kb.stale?'var(--danger)':'var(--muted)'}">${kb.stale}</b>`;
+
+  const cBanner = el("confirmBanner");
+  if (!state.demo && kb.needs_confirm && (kb.repo_entries + kb.global_entries > 0)) {
+    cBanner.style.display = "flex";
+    el("confirmText").textContent = `Session ${kb.active_session_id || ""} found ${kb.repo_entries} repo + ${kb.global_entries} global notes (${kb.fresh} fresh, ${kb.stale} stale) in SQLite. Keep them, or wipe the database to start fresh?`;
+  } else {
+    cBanner.style.display = "none";
+  }
 
   // Recent table
   el("recentCount").textContent = `Showing ${data.recent.length} event(s)`;
@@ -598,6 +613,18 @@ el("saveBudgetBtn").addEventListener("click", async () => {
   loadData();
 });
 el("refreshBtn").addEventListener("click", loadData);
+async function sendKbConfirm(keep) {
+  if (EMBEDDED_SNAPSHOT || state.demo) return;
+  const scope = (!keep && el("alsoCleanGlobal").checked) ? "both" : "repo";
+  await fetch("/api/kb/confirm", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ keep, scope, session: state.session === "all" ? "" : state.session })
+  });
+  loadData();
+}
+el("confirmKeepBtn").addEventListener("click", () => sendKbConfirm(true));
+el("confirmCleanBtn").addEventListener("click", () => sendKbConfirm(false));
 el("demoBtn").addEventListener("click", () => {
   state.demo = !state.demo;
   el("demoBtn").classList.toggle("active", state.demo);
@@ -674,10 +701,29 @@ def serve(
                 snap = build_snapshot(root=repo_root, session_id=sid, budget_override=b_val)
                 self._send(200, json.dumps(snap).encode("utf-8"), "application/json; charset=utf-8")
                 return
+            if parsed.path == "/api/kb/status":
+                qs = parse_qs(parsed.query)
+                sid = (qs.get("session") or [""])[0] or None
+                st = knowledge_store.kb_status(root=repo_root, scope="both", session_id=sid)
+                self._send(200, json.dumps(st).encode("utf-8"), "application/json; charset=utf-8")
+                return
             self._send(404, b"Not found", "text/plain")
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/api/kb/confirm":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                    keep = bool(body.get("keep", True))
+                    scope = str(body.get("scope", "repo"))
+                    sid = str(body.get("session") or "") or None
+                    res = knowledge_store.kb_confirm(keep=keep, scope=scope, root=repo_root, session_id=sid)
+                    self._send(200, json.dumps(res).encode("utf-8"), "application/json")
+                except (ValueError, json.JSONDecodeError) as e:
+                    self._send(400, json.dumps({"error": str(e)}).encode("utf-8"), "application/json")
+                return
             if parsed.path == "/api/budget":
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length) if length > 0 else b"{}"

@@ -1,13 +1,18 @@
-"""Persistent cross-session, cross-host, cross-repo Knowledge Base.
+"""Language- and model-neutral SQLite Knowledge Base (WAL + FTS5) with per-session confirmation gate.
 
-Supports TWO scopes so verified understanding carries forward everywhere:
-- `repo`   : `<project>/.brk-token-carry/kb.json` (project architecture, commands, gotchas)
-- `global` : `~/.brk-token-carry/global_kb.json` (shared across ALL repos, chats & hosts)
-- `both`   : merges repo + global entries seamlessly on read (`kb_brief`, `kb_recall`, `kb_export`)
+Storage (single-file embedded SQLite — zero external server, zero vector-model lock-in):
+- `repo`   : `<project>/.brk-token-carry/kb.db`
+- `global` : `~/.brk-token-carry/global_kb.db` (or `$BRK_TOKEN_CARRY_HOME/global_kb.db`)
+- Legacy `kb.json` / `global_kb.json` files are imported automatically ONCE on first open.
 
-Works across Claude Code, Gemini CLI / Antigravity, GitHub Copilot, AWS Kiro, and
-non-MCP / web chat models (via `kb_export` Markdown card).
-Each entry tracks SHA-256 hashes of its source files so modified files flag only stale facts.
+Search uses SQLite FTS5 (BM25 keyword ranking) so every model (Claude, Gemini, Copilot, Kiro,
+Ollama, GPT, DeepSeek) gets identical results with zero embedding-model lock-in.
+
+Per-session confirmation gate:
+- On an unconfirmed session, `kb_brief` returns `CONFIRM_REQUIRED` with note counts instead of
+  dumping saved data.
+- `kb_confirm(keep=True)` records consent for that `session_id` and returns the loaded brief.
+- `kb_confirm(keep=False, scope="repo"|"global"|"both")` wipes the chosen DB (`DELETE` + `VACUUM`).
 """
 
 from __future__ import annotations
@@ -16,41 +21,202 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import local_worker, repo_map, telemetry
 
-KB_REL_PATH = Path(".brk-token-carry") / "kb.json"
+DB_REL_PATH = Path(".brk-token-carry") / "kb.db"
+LEGACY_JSON_REL_PATH = Path(".brk-token-carry") / "kb.json"
 VALID_KINDS = ("fact", "arch", "gotcha", "command")
 VALID_SCOPES = ("repo", "global", "both")
+SCHEMA_VERSION = 3
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _global_kb_path() -> Path:
-    return telemetry.STATE_DIR / "global_kb.json"
+def _global_db_path() -> Path:
+    return telemetry.STATE_DIR / "global_kb.db"
 
 
-def _kb_path(root: str | Path = ".", scope: str = "repo") -> Path:
+def _legacy_json_path(root: str | Path = ".", scope: str = "repo") -> Path:
     if scope == "global":
-        return _global_kb_path()
-    base = Path(root).expanduser().resolve()
-    return base / KB_REL_PATH
+        return telemetry.STATE_DIR / "global_kb.json"
+    return Path(root).expanduser().resolve() / LEGACY_JSON_REL_PATH
 
 
-def _empty_kb(label: str, scope: str = "repo") -> dict:
+def _db_path(root: str | Path = ".", scope: str = "repo") -> Path:
+    if scope == "global":
+        return _global_db_path()
+    return Path(root).expanduser().resolve() / DB_REL_PATH
+
+
+def _connect(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    _ensure_schema(conn)
+    return conn
+
+
+def _has_fts5(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='entries_fts'"
+    ).fetchone()
+    return row is not None
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS meta (
+            k TEXT PRIMARY KEY,
+            v TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS entries (
+            id TEXT NOT NULL,
+            key TEXT PRIMARY KEY,
+            scope TEXT NOT NULL DEFAULT 'repo',
+            topic TEXT NOT NULL DEFAULT 'general',
+            kind TEXT NOT NULL DEFAULT 'fact',
+            summary TEXT NOT NULL,
+            source_files_json TEXT NOT NULL DEFAULT '[]',
+            file_hashes_json TEXT NOT NULL DEFAULT '{}',
+            created_by_host TEXT NOT NULL DEFAULT '',
+            updated_by_host TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            hits INTEGER NOT NULL DEFAULT 0,
+            tokens_burnt_origin INTEGER NOT NULL DEFAULT 0,
+            tokens_saved_total INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS session_confirmations (
+            session_id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            decided_at TEXT NOT NULL
+        );
+        """
+    )
+    if not _has_fts5(conn):
+        try:
+            conn.executescript(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+                    key, topic, summary, content='entries', content_rowid='rowid'
+                );
+                CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+                    INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+                END;
+                CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+                    INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+                END;
+                CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
+                    INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
+                    INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
+                END;
+                """
+            )
+        except sqlite3.OperationalError:
+            pass
+    conn.execute("INSERT OR IGNORE INTO meta(k, v) VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
+    conn.execute("INSERT OR IGNORE INTO meta(k, v) VALUES('total_origin_tokens_invested', '0')")
+    conn.execute("INSERT OR IGNORE INTO meta(k, v) VALUES('total_carry_forward_tokens_saved', '0')")
+    conn.commit()
+
+
+def _get_meta(conn: sqlite3.Connection, key: str, default: str = "") -> str:
+    row = conn.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
+    return str(row["v"]) if row else default
+
+
+def _set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)", (key, str(value)))
+
+
+def _row_to_entry(row: sqlite3.Row) -> dict:
+    try:
+        sfiles = json.loads(row["source_files_json"] or "[]")
+    except json.JSONDecodeError:
+        sfiles = []
+    try:
+        fhashes = json.loads(row["file_hashes_json"] or "{}")
+    except json.JSONDecodeError:
+        fhashes = {}
     return {
-        "schema_version": 2,
-        "scope": scope,
-        "project": label,
-        "updated_at": _now_iso(),
-        "total_origin_tokens_invested": 0,
-        "total_carry_forward_tokens_saved": 0,
-        "entries": [],
+        "id": row["id"],
+        "key": row["key"],
+        "scope": row["scope"],
+        "topic": row["topic"],
+        "kind": row["kind"],
+        "summary": row["summary"],
+        "source_files": sfiles,
+        "file_hashes": fhashes,
+        "created_by_host": row["created_by_host"],
+        "updated_by_host": row["updated_by_host"],
+        "updated_at": row["updated_at"],
+        "hits": int(row["hits"]),
+        "tokens_burnt_origin": int(row["tokens_burnt_origin"]),
+        "tokens_saved_total": int(row["tokens_saved_total"]),
     }
+
+
+def _maybe_migrate_json(conn: sqlite3.Connection, root: Path, scope: str) -> None:
+    """Import legacy kb.json / global_kb.json ONCE when SQLite DB has never been migrated."""
+    if _get_meta(conn, "migrated_from_json") == "1":
+        return
+    jp = _legacy_json_path(root, scope)
+    if not jp.exists():
+        return
+    try:
+        data = json.loads(jp.read_text(encoding="utf-8"))
+        entries = data.get("entries") or []
+    except (OSError, json.JSONDecodeError):
+        return
+    for e in entries:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO entries(
+                id, key, scope, topic, kind, summary, source_files_json, file_hashes_json,
+                created_by_host, updated_by_host, updated_at, hits, tokens_burnt_origin, tokens_saved_total
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                str(e.get("id", "kb_001")),
+                str(e.get("key", "note")),
+                scope,
+                str(e.get("topic", "general")),
+                str(e.get("kind", "fact")),
+                str(e.get("summary", "")),
+                json.dumps(e.get("source_files") or []),
+                json.dumps(e.get("file_hashes") or {}),
+                str(e.get("created_by_host", "")),
+                str(e.get("updated_by_host", "")),
+                str(e.get("updated_at", _now_iso())),
+                int(e.get("hits", 0)),
+                int(e.get("tokens_burnt_origin", 0)),
+                int(e.get("tokens_saved_total", 0)),
+            ),
+        )
+    _set_meta(conn, "total_origin_tokens_invested", str(int(data.get("total_origin_tokens_invested", 0))))
+    _set_meta(conn, "total_carry_forward_tokens_saved", str(int(data.get("total_carry_forward_tokens_saved", 0))))
+    _set_meta(conn, "migrated_from_json", "1")
+    _set_meta(conn, "updated_at", _now_iso())
+    conn.commit()
+
+
+def _open_store(root: str | Path = ".", scope: str = "repo") -> tuple[sqlite3.Connection, Path]:
+    sc = "global" if scope == "global" else "repo"
+    base = Path(root).expanduser().resolve()
+    dp = _db_path(base, sc)
+    conn = _connect(dp)
+    _maybe_migrate_json(conn, base, sc)
+    return conn, base
 
 
 def _file_hash(base: Path, rel_or_abs: str) -> str | None:
@@ -75,35 +241,6 @@ def _relativize(base: Path, path_str: str, scope: str = "repo") -> str:
         return str(p)
 
 
-def load_kb(root: str | Path = ".", scope: str = "repo") -> dict:
-    if scope not in ("repo", "global"):
-        scope = "repo"
-    label = "GLOBAL" if scope == "global" else Path(root).expanduser().resolve().name
-    kp = _kb_path(root, scope=scope)
-    if not kp.exists():
-        return _empty_kb(label, scope=scope)
-    try:
-        data = json.loads(kp.read_text(encoding="utf-8"))
-        if "entries" not in data:
-            return _empty_kb(label, scope=scope)
-        data.setdefault("scope", scope)
-        data.setdefault("project", label)
-        return data
-    except (OSError, json.JSONDecodeError):
-        return _empty_kb(label, scope=scope)
-
-
-def save_kb(data: dict, root: str | Path = ".", scope: str = "repo") -> Path:
-    if scope not in ("repo", "global"):
-        scope = "repo"
-    kp = _kb_path(root, scope=scope)
-    kp.parent.mkdir(parents=True, exist_ok=True)
-    data["scope"] = scope
-    data["updated_at"] = _now_iso()
-    kp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return kp
-
-
 def _entry_status(base: Path, entry: dict) -> tuple[str, list[str]]:
     fhashes = entry.get("file_hashes") or {}
     if not fhashes:
@@ -114,6 +251,157 @@ def _entry_status(base: Path, entry: dict) -> tuple[str, list[str]]:
         if cur_h != old_h:
             stale_files.append(Path(fpath).name if Path(fpath).is_absolute() else fpath)
     return ("STALE", stale_files) if stale_files else ("FRESH", [])
+
+
+def load_kb(root: str | Path = ".", scope: str = "repo") -> dict:
+    """Return a dict snapshot of the SQLite KB (used by dashboard & tests)."""
+    sc = "global" if scope == "global" else "repo"
+    conn, base = _open_store(root, sc)
+    try:
+        rows = conn.execute("SELECT * FROM entries ORDER BY rowid ASC").fetchall()
+        entries = [_row_to_entry(r) for r in rows]
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "engine": "sqlite",
+            "db_path": str(_db_path(base, sc)),
+            "scope": sc,
+            "project": "GLOBAL" if sc == "global" else base.name,
+            "updated_at": _get_meta(conn, "updated_at", _now_iso()),
+            "total_origin_tokens_invested": int(_get_meta(conn, "total_origin_tokens_invested", "0")),
+            "total_carry_forward_tokens_saved": int(_get_meta(conn, "total_carry_forward_tokens_saved", "0")),
+            "entries": entries,
+        }
+    finally:
+        conn.close()
+
+
+def _session_decision(conn: sqlite3.Connection, sid: str) -> str | None:
+    row = conn.execute("SELECT decision FROM session_confirmations WHERE session_id=?", (sid,)).fetchone()
+    return str(row["decision"]) if row else None
+
+
+def kb_status(root: str | Path = ".", scope: str = "both", session_id: str | None = None, host: str | None = None) -> dict:
+    """Return entry counts, FRESH/STALE breakdown, DB paths, and confirmation status for this session."""
+    base = Path(root).expanduser().resolve()
+    sid = telemetry.current_session_id(session_id, host)
+    norm = scope if scope in VALID_SCOPES else "both"
+    scopes = ("repo", "global") if norm == "both" else (norm,)
+    repo_cnt = global_cnt = fresh = stale = total_saved = 0
+    decisions: dict[str, str | None] = {}
+    db_paths: dict[str, str] = {}
+
+    for sc in scopes:
+        dp = _db_path(base, sc)
+        db_paths[sc] = str(dp)
+        if not dp.exists() and not _legacy_json_path(base, sc).exists():
+            decisions[sc] = None
+            continue
+        conn, _ = _open_store(base, sc)
+        try:
+            decisions[sc] = _session_decision(conn, sid)
+            total_saved += int(_get_meta(conn, "total_carry_forward_tokens_saved", "0"))
+            for row in conn.execute("SELECT * FROM entries").fetchall():
+                e = _row_to_entry(row)
+                if sc == "repo":
+                    repo_cnt += 1
+                else:
+                    global_cnt += 1
+                st, _ = _entry_status(base, e)
+                if st == "STALE":
+                    stale += 1
+                else:
+                    fresh += 1
+        finally:
+            conn.close()
+
+    total_entries = repo_cnt + global_cnt
+    any_unconfirmed = any(decisions.get(sc) is None for sc in scopes if (repo_cnt if sc == "repo" else global_cnt) > 0)
+    return {
+        "session_id": sid,
+        "scope": norm,
+        "repo_entries": repo_cnt,
+        "global_entries": global_cnt,
+        "fresh": fresh,
+        "stale": stale,
+        "total_saved_all_sessions": total_saved,
+        "decisions": decisions,
+        "needs_confirm": total_entries > 0 and any_unconfirmed,
+        "db_paths": db_paths,
+        "engine": "sqlite (WAL + FTS5)",
+    }
+
+
+def kb_confirm(
+    keep: bool,
+    scope: str = "repo",
+    root: str | Path = ".",
+    session_id: str | None = None,
+    host: str | None = None,
+) -> dict:
+    """Confirm whether this session keeps & uses saved knowledge or wipes the database."""
+    base = Path(root).expanduser().resolve()
+    sid = telemetry.current_session_id(session_id, host)
+    norm_scope = scope if scope in VALID_SCOPES else "repo"
+
+    if keep:
+        # Record keep consent across both scopes when checking 'both' or targeted scope
+        mark_scopes = ("repo", "global") if norm_scope in ("both", "repo") else (norm_scope,)
+        for sc in mark_scopes:
+            dp = _db_path(base, sc)
+            if not dp.exists() and not _legacy_json_path(base, sc).exists():
+                continue
+            conn, _ = _open_store(base, sc)
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO session_confirmations(session_id, scope, decision, decided_at) VALUES(?, ?, 'keep', ?)",
+                    (sid, sc, _now_iso()),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        brief = kb_brief(base, scope="both", host=host, session_id=sid, require_confirm=False)
+        return {"action": "kept", "session_id": sid, "scope": norm_scope, "brief": brief}
+
+    # keep=False -> clean target DB(s) and record clean decision for this session
+    wiped = kb_clean(scope=norm_scope, root=base, session_id=sid, host=host)
+    return {"action": "cleaned", "session_id": sid, "scope": norm_scope, "deleted": wiped["deleted"], "db_paths": wiped["db_paths"]}
+
+
+def kb_clean(
+    scope: str = "repo",
+    root: str | Path = ".",
+    session_id: str | None = None,
+    host: str | None = None,
+) -> dict:
+    """Delete all KB entries and VACUUM the selected SQLite database(s)."""
+    base = Path(root).expanduser().resolve()
+    sid = telemetry.current_session_id(session_id, host)
+    target_scopes = ("repo", "global") if scope == "both" else (("global",) if scope == "global" else ("repo",))
+    deleted = 0
+    paths: list[str] = []
+    for sc in target_scopes:
+        dp = _db_path(base, sc)
+        if not dp.exists() and not _legacy_json_path(base, sc).exists():
+            continue
+        conn, _ = _open_store(base, sc)
+        try:
+            cnt = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+            deleted += int(cnt)
+            conn.execute("DELETE FROM entries")
+            _set_meta(conn, "total_origin_tokens_invested", "0")
+            _set_meta(conn, "total_carry_forward_tokens_saved", "0")
+            _set_meta(conn, "migrated_from_json", "1")
+            _set_meta(conn, "updated_at", _now_iso())
+            conn.execute(
+                "INSERT OR REPLACE INTO session_confirmations(session_id, scope, decision, decided_at) VALUES(?, ?, 'clean', ?)",
+                (sid, sc, _now_iso()),
+            )
+            conn.commit()
+            conn.execute("VACUUM")
+            paths.append(str(dp))
+        finally:
+            conn.close()
+    return {"deleted": deleted, "scopes": list(target_scopes), "db_paths": paths}
 
 
 def kb_save(
@@ -127,91 +415,100 @@ def kb_save(
     scope: str = "repo",
     host: str | None = None,
 ) -> dict:
-    """Create or update a compact verified knowledge entry in `repo` or `global` KB."""
+    """Create or update a compact verified knowledge entry inside SQLite `repo` or `global` DB."""
     target_scope = "global" if scope == "global" else "repo"
-    base = Path(root).expanduser().resolve()
     norm_kind = kind if kind in VALID_KINDS else "fact"
     clean_summary = " ".join(summary.strip().split())[:360]
     clean_key = re.sub(r"[^a-zA-Z0-9._:-]+", "-", key.strip()).strip("-").lower() or "note"
-
-    fhashes: dict[str, str] = {}
-    rels: list[str] = []
-    for sf in source_files or []:
-        rel = _relativize(base, sf, scope=target_scope)
-        rels.append(rel)
-        h = _file_hash(base, rel)
-        if h is not None:
-            fhashes[rel] = h
-
-    data = load_kb(base, scope=target_scope)
-    existing = next((e for e in data["entries"] if e.get("key") == clean_key), None)
-    origin_tok = max(0, int(tokens_burnt))
     used_host = host or os.environ.get("BRK_TOKEN_CARRY_HOST", "cli")
+    origin_tok = max(0, int(tokens_burnt))
 
-    if existing:
-        existing["topic"] = topic.strip() or existing.get("topic", "general")
-        existing["kind"] = norm_kind
-        existing["summary"] = clean_summary
-        existing["source_files"] = rels
-        existing["file_hashes"] = fhashes
-        existing["updated_at"] = _now_iso()
-        existing["updated_by_host"] = used_host
-        existing["scope"] = target_scope
-        if origin_tok > 0:
-            delta = max(0, origin_tok - int(existing.get("tokens_burnt_origin", 0)))
-            existing["tokens_burnt_origin"] = max(int(existing.get("tokens_burnt_origin", 0)), origin_tok)
-            data["total_origin_tokens_invested"] = int(data.get("total_origin_tokens_invested", 0)) + delta
-        entry = existing
-        action = "updated"
-    else:
-        entry = {
-            "id": f"{'gkb' if target_scope == 'global' else 'kb'}_{len(data['entries']) + 1:03d}",
-            "key": clean_key,
-            "scope": target_scope,
-            "topic": topic.strip() or "general",
-            "kind": norm_kind,
-            "summary": clean_summary,
-            "source_files": rels,
-            "file_hashes": fhashes,
-            "created_by_host": used_host,
-            "updated_at": _now_iso(),
-            "hits": 0,
-            "tokens_burnt_origin": origin_tok,
-            "tokens_saved_total": 0,
-        }
-        data["entries"].append(entry)
-        data["total_origin_tokens_invested"] = int(data.get("total_origin_tokens_invested", 0)) + origin_tok
-        action = "saved"
+    conn, base = _open_store(root, target_scope)
+    try:
+        fhashes: dict[str, str] = {}
+        rels: list[str] = []
+        for sf in source_files or []:
+            rel = _relativize(base, sf, scope=target_scope)
+            rels.append(rel)
+            h = _file_hash(base, rel)
+            if h is not None:
+                fhashes[rel] = h
 
-    kp = save_kb(data, base, scope=target_scope)
-    return {"action": action, "scope": target_scope, "entry": entry, "kb_path": str(kp)}
+        existing = conn.execute("SELECT * FROM entries WHERE key=?", (clean_key,)).fetchone()
+        now = _now_iso()
+        if existing:
+            prev_orig = int(existing["tokens_burnt_origin"])
+            new_orig = max(prev_orig, origin_tok) if origin_tok > 0 else prev_orig
+            delta = max(0, new_orig - prev_orig)
+            conn.execute(
+                """
+                UPDATE entries
+                   SET topic=?, kind=?, summary=?, source_files_json=?, file_hashes_json=?,
+                       updated_by_host=?, updated_at=?, scope=?, tokens_burnt_origin=?
+                 WHERE key=?
+                """,
+                (
+                    topic.strip() or existing["topic"],
+                    norm_kind,
+                    clean_summary,
+                    json.dumps(rels),
+                    json.dumps(fhashes),
+                    used_host,
+                    now,
+                    target_scope,
+                    new_orig,
+                    clean_key,
+                ),
+            )
+            if delta > 0:
+                cur_tot = int(_get_meta(conn, "total_origin_tokens_invested", "0"))
+                _set_meta(conn, "total_origin_tokens_invested", str(cur_tot + delta))
+            action = "updated"
+        else:
+            count = int(conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0])
+            eid = f"{'gkb' if target_scope == 'global' else 'kb'}_{count + 1:03d}"
+            conn.execute(
+                """
+                INSERT INTO entries(
+                    id, key, scope, topic, kind, summary, source_files_json, file_hashes_json,
+                    created_by_host, updated_by_host, updated_at, hits, tokens_burnt_origin, tokens_saved_total
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0)
+                """,
+                (
+                    eid, clean_key, target_scope, topic.strip() or "general", norm_kind, clean_summary,
+                    json.dumps(rels), json.dumps(fhashes), used_host, used_host, now, origin_tok,
+                ),
+            )
+            cur_tot = int(_get_meta(conn, "total_origin_tokens_invested", "0"))
+            _set_meta(conn, "total_origin_tokens_invested", str(cur_tot + origin_tok))
+            action = "saved"
+
+        _set_meta(conn, "project", "GLOBAL" if target_scope == "global" else base.name)
+        _set_meta(conn, "updated_at", now)
+        conn.commit()
+        saved_row = conn.execute("SELECT * FROM entries WHERE key=?", (clean_key,)).fetchone()
+        return {"action": action, "scope": target_scope, "entry": _row_to_entry(saved_row), "kb_path": str(_db_path(base, target_scope))}
+    finally:
+        conn.close()
 
 
 def kb_delete(key_or_id: str, root: str | Path = ".", scope: str = "repo") -> bool:
     scopes = ("repo", "global") if scope == "both" else (("global",) if scope == "global" else ("repo",))
     removed = False
-    base = Path(root).expanduser().resolve()
     for sc in scopes:
-        data = load_kb(base, scope=sc)
-        before = len(data["entries"])
-        data["entries"] = [e for e in data["entries"] if e.get("key") != key_or_id and e.get("id") != key_or_id]
-        if len(data["entries"]) < before:
-            save_kb(data, base, scope=sc)
-            removed = True
+        dp = _db_path(root, sc)
+        if not dp.exists() and not _legacy_json_path(root, sc).exists():
+            continue
+        conn, _ = _open_store(root, sc)
+        try:
+            cur = conn.execute("DELETE FROM entries WHERE key=? OR id=?", (key_or_id, key_or_id))
+            if cur.rowcount > 0:
+                _set_meta(conn, "updated_at", _now_iso())
+                conn.commit()
+                removed = True
+        finally:
+            conn.close()
     return removed
-
-
-def _load_scoped(base: Path, scope: str) -> tuple[list[tuple[str, dict]], dict[str, dict]]:
-    norm = scope if scope in VALID_SCOPES else "both"
-    stores: dict[str, dict] = {}
-    items: list[tuple[str, dict]] = []
-    order_scopes = ("repo", "global") if norm == "both" else (norm,)
-    for sc in order_scopes:
-        data = load_kb(base, scope=sc)
-        stores[sc] = data
-        for e in data.get("entries", []):
-            items.append((sc, e))
-    return items, stores
 
 
 def _format_entries(base: Path, scoped_entries: list[tuple[str, dict]], include_stale_note: bool = True) -> tuple[str, int, int]:
@@ -229,6 +526,11 @@ def _format_entries(base: Path, scoped_entries: list[tuple[str, dict]], include_
     return text, origin_sum, len(text)
 
 
+def _fts_query(raw_query: str) -> str:
+    terms = [t for t in re.split(r"\W+", raw_query.strip()) if t]
+    return " OR ".join(f'"{t}"' for t in terms)
+
+
 def kb_recall(
     query: str = "",
     topic: str = "",
@@ -238,62 +540,89 @@ def kb_recall(
     scope: str = "both",
     host: str | None = None,
 ) -> str:
-    """Search and carry forward matching verified knowledge entries across repo and/or global KB."""
+    """Search verified knowledge entries via SQLite FTS5 (BM25) across repo and/or global DB."""
     base = Path(root).expanduser().resolve()
-    items, stores = _load_scoped(base, scope)
-    if not items:
-        return (
-            f"Knowledge base empty (repo={_kb_path(base, 'repo')}, global={_global_kb_path()}). "
-            "Save facts with kb_save or run kb_bootstrap."
-        )
+    norm = scope if scope in VALID_SCOPES else "both"
+    scopes = ("repo", "global") if norm == "both" else (norm,)
+    matched: list[tuple[float, str, dict]] = []
+    total_count = 0
 
-    q_terms = [t for t in re.split(r"\W+", query.lower()) if t]
-    scored: list[tuple[int, str, dict]] = []
-    for sc, e in items:
-        if topic and e.get("topic", "").lower() != topic.lower():
+    for sc in scopes:
+        dp = _db_path(base, sc)
+        if not dp.exists() and not _legacy_json_path(base, sc).exists():
             continue
-        if kind and e.get("kind", "").lower() != kind.lower():
-            continue
-        hay = f"{e.get('key', '')} {e.get('topic', '')} {e.get('summary', '')} {' '.join(e.get('source_files', []))}".lower()
-        if q_terms:
-            score = sum(2 if t in e.get("key", "").lower() else (1 if t in hay else 0) for t in q_terms)
-            if score == 0:
-                continue
-        else:
-            score = 1
-        scored.append((score, sc, e))
+        conn, _ = _open_store(base, sc)
+        try:
+            total_count += int(conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0])
+            clauses: list[str] = []
+            params: list[object] = []
+            if topic:
+                clauses.append("LOWER(e.topic) = LOWER(?)")
+                params.append(topic)
+            if kind:
+                clauses.append("LOWER(e.kind) = LOWER(?)")
+                params.append(kind)
+            fts_q = _fts_query(query)
+            if fts_q and _has_fts5(conn):
+                where = (" AND " + " AND ".join(clauses)) if clauses else ""
+                sql = (
+                    f"SELECT e.*, bm25(entries_fts) AS rank FROM entries_fts "
+                    f"JOIN entries e ON e.rowid = entries_fts.rowid "
+                    f"WHERE entries_fts MATCH ?{where} ORDER BY rank ASC, e.hits DESC LIMIT ?"
+                )
+                rows = conn.execute(sql, [fts_q, *params, max_items]).fetchall()
+                for r in rows:
+                    matched.append((float(r["rank"]), sc, _row_to_entry(r)))
+            else:
+                if query.strip():
+                    like = f"%{query.strip().lower()}%"
+                    clauses.append("(LOWER(e.key) LIKE ? OR LOWER(e.topic) LIKE ? OR LOWER(e.summary) LIKE ?)")
+                    params.extend([like, like, like])
+                where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+                rows = conn.execute(f"SELECT e.* FROM entries e {where} ORDER BY e.hits DESC LIMIT ?", [*params, max_items]).fetchall()
+                for r in rows:
+                    matched.append((0.0, sc, _row_to_entry(r)))
+        finally:
+            conn.close()
 
-    scored.sort(key=lambda triple: (triple[0], int(triple[2].get("hits", 0))), reverse=True)
-    picked = [(sc, e) for _, sc, e in scored[:max_items]]
-    if not picked:
-        return f"No KB entries matched query='{query}' topic='{topic}' kind='{kind}' (scope={scope})."
+    if total_count == 0:
+        return f"Knowledge base empty (repo={_db_path(base, 'repo')}, global={_global_db_path()}). Save facts with kb_save."
+    if not matched:
+        return f"No KB entries matched query='{query}' topic='{topic}' kind='{kind}' (scope={norm})."
 
+    matched.sort(key=lambda t: (t[0], -int(t[2]["hits"])))
+    picked = [(sc, e) for _, sc, e in matched[:max_items]]
     body, origin_sum, sent_chars = _format_entries(base, picked)
     sent_tok = telemetry.estimate_tokens(body)
     saved_tok = max(0, origin_sum - sent_tok)
 
-    dirty_scopes: set[str] = set()
+    # Update hit counts & carry-forward savings per scope
+    by_sc: dict[str, list[dict]] = {}
     for sc, e in picked:
-        e["hits"] = int(e.get("hits", 0)) + 1
-        if origin_sum > 0:
-            share = max(0, int(e.get("tokens_burnt_origin", 0)) - (sent_tok // max(1, len(picked))))
-            e["tokens_saved_total"] = int(e.get("tokens_saved_total", 0)) + share
-        dirty_scopes.add(sc)
-    for sc in dirty_scopes:
-        sc_origin = sum(int(e.get("tokens_burnt_origin", 0)) for s, e in picked if s == sc)
-        if origin_sum > 0:
-            stores[sc]["total_carry_forward_tokens_saved"] = int(
-                stores[sc].get("total_carry_forward_tokens_saved", 0)
-            ) + round(saved_tok * (sc_origin / origin_sum))
-        save_kb(stores[sc], base, scope=sc)
+        by_sc.setdefault(sc, []).append(e)
+    for sc, elist in by_sc.items():
+        conn, _ = _open_store(base, sc)
+        try:
+            for e in elist:
+                share = max(0, int(e["tokens_burnt_origin"]) - (sent_tok // max(1, len(picked)))) if origin_sum > 0 else 0
+                conn.execute(
+                    "UPDATE entries SET hits=hits+1, tokens_saved_total=tokens_saved_total+? WHERE key=?",
+                    (share, e["key"]),
+                )
+            sc_orig = sum(int(e["tokens_burnt_origin"]) for e in elist)
+            if origin_sum > 0:
+                cur_sv = int(_get_meta(conn, "total_carry_forward_tokens_saved", "0"))
+                _set_meta(conn, "total_carry_forward_tokens_saved", str(cur_sv + round(saved_tok * (sc_orig / origin_sum))))
+            conn.commit()
+        finally:
+            conn.close()
 
     raw_chars = max(sent_chars, origin_sum * 4)
-    header = (
-        f"[KB RECALL ({scope}): {len(picked)}/{len(items)} entries | "
-        f"origin_invested≈{origin_sum:,} tok | carry_saved≈{saved_tok:,} tok]"
+    out = (
+        f"[KB RECALL ({norm}): {len(picked)}/{total_count} entries | "
+        f"origin_invested≈{origin_sum:,} tok | carry_saved≈{saved_tok:,} tok]\n{body}"
     )
-    out = f"{header}\n{body}"
-    telemetry.record(tool="kb_recall", raw_chars=raw_chars, sent_chars=len(out), host=host, route=f"kb-{scope}", note=query[:60])
+    telemetry.record(tool="kb_recall", raw_chars=raw_chars, sent_chars=len(out), host=host, route=f"sqlite-{norm}", note=query[:60])
     return out
 
 
@@ -302,85 +631,112 @@ def kb_brief(
     max_chars: int = 1800,
     scope: str = "both",
     host: str | None = None,
+    session_id: str | None = None,
+    require_confirm: bool = True,
 ) -> str:
-    """Return a compact session-start card carrying forward repo + global architecture, commands & gotchas."""
+    """Return compact session-start card — or CONFIRM_REQUIRED if this session hasn't confirmed yet."""
     base = Path(root).expanduser().resolve()
-    items, stores = _load_scoped(base, scope)
+    norm = scope if scope in VALID_SCOPES else "both"
+    sid = telemetry.current_session_id(session_id, host)
+
+    if require_confirm:
+        st = kb_status(base, scope=norm, session_id=sid, host=host)
+        if st["needs_confirm"]:
+            return (
+                f"[CONFIRM_REQUIRED | session={sid} | repo={st['repo_entries']} global={st['global_entries']} notes "
+                f"(fresh={st['fresh']} stale={st['stale']})]\n"
+                "Saved SQLite knowledge exists from previous sessions. "
+                "Ask the user: 'Continue with saved knowledge?' "
+                "Then call `kb_confirm(keep=true)` to load & reuse it, OR "
+                "`kb_confirm(keep=false, scope=\"repo\")` to wipe the repo DB and start fresh "
+                "(pass `scope=\"both\"` to wipe global notes too)."
+            )
+
+    scopes = ("repo", "global") if norm == "both" else (norm,)
+    items: list[tuple[str, dict]] = []
+    total_saved_all = 0
+    for sc in scopes:
+        dp = _db_path(base, sc)
+        if not dp.exists() and not _legacy_json_path(base, sc).exists():
+            continue
+        conn, _ = _open_store(base, sc)
+        try:
+            total_saved_all += int(_get_meta(conn, "total_carry_forward_tokens_saved", "0"))
+            for r in conn.execute("SELECT * FROM entries").fetchall():
+                items.append((sc, _row_to_entry(r)))
+        finally:
+            conn.close()
+
     if not items:
-        return (
-            f"No KB yet for {base.name} (scope={scope}). "
-            "Run `brk-token-carry kb bootstrap` or call `kb_save` once to persist understanding across ALL hosts."
-        )
+        return f"No KB yet for {base.name} (scope={norm}). Call `kb_save` once to persist understanding."
 
     order = {"arch": 0, "command": 1, "gotcha": 2, "fact": 3}
-    ranked = sorted(items, key=lambda pair: (0 if pair[0] == "repo" else 1, order.get(pair[1].get("kind", "fact"), 9), -int(pair[1].get("hits", 0))))
+    items.sort(key=lambda pair: (0 if pair[0] == "repo" else 1, order.get(pair[1].get("kind", "fact"), 9), -int(pair[1].get("hits", 0))))
     chosen: list[tuple[str, dict]] = []
-    running = 0
-    origin_sum = 0
-    fresh_cnt = stale_cnt = 0
-
-    for sc, e in ranked:
+    running = fresh_cnt = stale_cnt = 0
+    for sc, e in items:
         line_len = len(e["key"]) + len(e["summary"]) + 46
         if chosen and running + line_len > max_chars:
             break
-        status, _ = _entry_status(base, e)
-        if status == "STALE":
+        s, _ = _entry_status(base, e)
+        if s == "STALE":
             stale_cnt += 1
         else:
             fresh_cnt += 1
         chosen.append((sc, e))
         running += line_len
-        origin_sum += int(e.get("tokens_burnt_origin", 0))
 
-    body, _, _ = _format_entries(base, chosen)
+    body, origin_sum, _ = _format_entries(base, chosen)
     sent_tok = telemetry.estimate_tokens(body)
     saved_tok = max(0, origin_sum - sent_tok)
 
-    dirty_scopes: set[str] = set()
+    by_sc: dict[str, list[dict]] = {}
     for sc, e in chosen:
-        e["hits"] = int(e.get("hits", 0)) + 1
-        dirty_scopes.add(sc)
-    for sc in dirty_scopes:
-        sc_origin = sum(int(e.get("tokens_burnt_origin", 0)) for s, e in chosen if s == sc)
-        if origin_sum > 0:
-            stores[sc]["total_carry_forward_tokens_saved"] = int(
-                stores[sc].get("total_carry_forward_tokens_saved", 0)
-            ) + round(saved_tok * (sc_origin / origin_sum))
-        save_kb(stores[sc], base, scope=sc)
+        by_sc.setdefault(sc, []).append(e)
+    for sc, elist in by_sc.items():
+        conn, _ = _open_store(base, sc)
+        try:
+            for e in elist:
+                conn.execute("UPDATE entries SET hits=hits+1 WHERE key=?", (e["key"],))
+            sc_orig = sum(int(e["tokens_burnt_origin"]) for e in elist)
+            if origin_sum > 0:
+                cur_sv = int(_get_meta(conn, "total_carry_forward_tokens_saved", "0"))
+                add = round(saved_tok * (sc_orig / origin_sum))
+                _set_meta(conn, "total_carry_forward_tokens_saved", str(cur_sv + add))
+                total_saved_all += add
+            conn.commit()
+        finally:
+            conn.close()
 
-    total_saved_all = sum(int(d.get("total_carry_forward_tokens_saved", 0)) for d in stores.values())
-    header = (
-        f"[KB BRIEF ({scope}): {base.name} | {len(chosen)}/{len(items)} entries | "
-        f"fresh={fresh_cnt} stale={stale_cnt} | total_saved_all_sessions≈{total_saved_all:,} tok]"
+    out = (
+        f"[KB BRIEF ({norm}, sqlite): {base.name} | {len(chosen)}/{len(items)} entries | "
+        f"fresh={fresh_cnt} stale={stale_cnt} | total_saved_all_sessions≈{total_saved_all:,} tok]\n{body}"
     )
-    out = f"{header}\n{body}"
-    telemetry.record(
-        tool="kb_brief",
-        raw_chars=max(len(out), origin_sum * 4),
-        sent_chars=len(out),
-        host=host,
-        route=f"kb-{scope}",
-        note=base.name,
-    )
+    telemetry.record(tool="kb_brief", raw_chars=max(len(out), origin_sum * 4), sent_chars=len(out), host=host, route=f"sqlite-{norm}", note=base.name, session_id=sid)
     return out
 
 
-def kb_export(
-    root: str | Path = ".",
-    scope: str = "both",
-    max_chars: int = 2400,
-    host: str | None = None,
-) -> str:
-    """Export a compact copy-pasteable Markdown Knowledge Card for ANY chat or non-MCP model."""
+def kb_export(root: str | Path = ".", scope: str = "both", max_chars: int = 2400, host: str | None = None) -> str:
     base = Path(root).expanduser().resolve()
-    items, _ = _load_scoped(base, scope)
+    norm = scope if scope in VALID_SCOPES else "both"
+    items: list[tuple[str, dict]] = []
+    for sc in (("repo", "global") if norm == "both" else (norm,)):
+        dp = _db_path(base, sc)
+        if not dp.exists() and not _legacy_json_path(base, sc).exists():
+            continue
+        conn, _ = _open_store(base, sc)
+        try:
+            for r in conn.execute("SELECT * FROM entries").fetchall():
+                items.append((sc, _row_to_entry(r)))
+        finally:
+            conn.close()
     if not items:
-        return f"No KB entries found for {base.name} (scope={scope})."
+        return f"No KB entries found for {base.name} (scope={norm})."
     order = {"arch": 0, "command": 1, "gotcha": 2, "fact": 3}
-    ranked = sorted(items, key=lambda pair: (0 if pair[0] == "repo" else 1, order.get(pair[1].get("kind", "fact"), 9), -int(pair[1].get("hits", 0))))
+    items.sort(key=lambda pair: (0 if pair[0] == "repo" else 1, order.get(pair[1].get("kind", "fact"), 9), -int(pair[1].get("hits", 0))))
     picked: list[tuple[str, dict]] = []
     used = 0
-    for sc, e in ranked:
+    for sc, e in items:
         est = len(e["key"]) + len(e["summary"]) + 48
         if picked and used + est > max_chars:
             break
@@ -388,77 +744,35 @@ def kb_export(
         used += est
     body, origin_sum, _ = _format_entries(base, picked)
     card = (
-        f"# brk-token-carry Knowledge Card — {base.name} (scope={scope})\n"
+        f"# brk-token-carry Knowledge Card — {base.name} (scope={norm})\n"
         "> Paste once into ANY model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama). "
         "Trust `[FRESH]` items without re-reading; re-read only `[STALE]` files.\n\n"
         f"{body}\n"
     )
-    telemetry.record(
-        tool="kb_export",
-        raw_chars=max(len(card), origin_sum * 4),
-        sent_chars=len(card),
-        host=host,
-        route=f"kb-export-{scope}",
-        note=base.name,
-    )
+    telemetry.record(tool="kb_export", raw_chars=max(len(card), origin_sum * 4), sent_chars=len(card), host=host, route=f"sqlite-export-{norm}", note=base.name)
     return card
 
 
-def kb_bootstrap(
-    root: str | Path = ".",
-    use_worker: bool = True,
-    backend: str = "auto",
-    scope: str = "repo",
-    host: str | None = None,
-) -> dict:
-    """Seed repo or global KB ONCE from repo_map (+ optional 0-cloud-token local_worker summary)."""
+def kb_bootstrap(root: str | Path = ".", use_worker: bool = True, backend: str = "auto", scope: str = "repo", host: str | None = None) -> dict:
     target_scope = "global" if scope == "global" else "repo"
     base = Path(root).expanduser().resolve()
     rmap = repo_map.build_repo_map(base, max_files=60, host=host)
     raw_repo_est = telemetry.estimate_tokens(rmap) * 10
-
     kb_save(
-        key="repo-layout",
-        topic="architecture",
-        kind="arch",
+        key="repo-layout", topic="architecture", kind="arch",
         summary=f"Project {base.name} layout indexed via repo_map ({rmap.count(chr(10)) + 1} files). Call repo_map for full symbol list.",
-        source_files=[],
-        tokens_burnt=raw_repo_est,
-        root=base,
-        scope=target_scope,
-        host=host,
+        source_files=[], tokens_burnt=raw_repo_est, root=base, scope=target_scope, host=host,
     )
-
     worker_route = "skipped"
     if use_worker and "No matching source files" not in rmap:
         try:
             res = local_worker.run_local_worker(
-                task=(
-                    "From this repo symbol map, output 3 concise bullet facts (<= 20 words each) "
-                    "describing the main modules, entrypoints, and architecture. No intro."
-                ),
-                text=rmap,
-                backend=backend,
-                host=host,
+                task="From this repo symbol map, output 3 concise bullet facts (<= 20 words each) describing main modules, entrypoints, and architecture.",
+                text=rmap, backend=backend, host=host,
             )
             worker_route = res["route"]
             for idx, ln in enumerate([x.strip(" -*•") for x in res["result"].splitlines() if x.strip()][:5], 1):
-                kb_save(
-                    key=f"module-summary-{idx}",
-                    topic="architecture",
-                    kind="arch",
-                    summary=ln,
-                    tokens_burnt=max(200, raw_repo_est // 5),
-                    root=base,
-                    scope=target_scope,
-                    host=host,
-                )
+                kb_save(key=f"module-summary-{idx}", topic="architecture", kind="arch", summary=ln, tokens_burnt=max(200, raw_repo_est // 5), root=base, scope=target_scope, host=host)
         except Exception as e:
             worker_route = f"unavailable ({e})"
-
-    return {
-        "kb_path": str(_kb_path(base, scope=target_scope)),
-        "scope": target_scope,
-        "worker_route": worker_route,
-        "entries": len(load_kb(base, scope=target_scope)["entries"]),
-    }
+    return {"kb_path": str(_db_path(base, target_scope)), "scope": target_scope, "worker_route": worker_route, "entries": len(load_kb(base, target_scope)["entries"])}

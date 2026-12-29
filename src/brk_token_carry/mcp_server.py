@@ -14,14 +14,28 @@ PROTOCOL_VERSION = "2024-11-05"
 TOOLS = [
     {
         "name": "kb_brief",
-        "description": "FIRST CALL IN A NEW SESSION: Return a compact cached knowledge card (architecture, commands, gotchas, verified facts) merging repo + global KB with FRESH/STALE file-hash tags across ALL 4 hosts.",
+        "description": "FIRST CALL IN A NEW SESSION: Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet (ask user before continuing!). Once confirmed, returns the compact FRESH/STALE card.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "root": {"type": "string", "default": "."},
                 "scope": {"type": "string", "enum": ["repo", "global", "both"], "default": "both"},
                 "max_chars": {"type": "integer", "default": 1800},
+                "require_confirm": {"type": "boolean", "default": True},
             },
+        },
+    },
+    {
+        "name": "kb_confirm",
+        "description": "Record the user's per-session answer to 'Continue with saved knowledge?'. keep=true loads the saved notes; keep=false wipes the chosen SQLite DB (default scope='repo' to protect global rules).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "keep": {"type": "boolean", "description": "true = keep & load saved knowledge; false = clean/wipe the database."},
+                "scope": {"type": "string", "enum": ["repo", "global", "both"], "default": "repo"},
+                "root": {"type": "string", "default": "."},
+            },
+            "required": ["keep"],
         },
     },
     {
@@ -161,7 +175,17 @@ def _call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             args.get("root", "."),
             max_chars=int(args.get("max_chars", 1800)),
             scope=args.get("scope", "both"),
+            require_confirm=bool(args.get("require_confirm", True)),
         ), False
+    if name == "kb_confirm":
+        res = knowledge_store.kb_confirm(
+            keep=bool(args["keep"]),
+            scope=args.get("scope", "repo"),
+            root=args.get("root", "."),
+        )
+        if res["action"] == "kept":
+            return f"CONFIRMED [KEEP | session={res['session_id']}]\n{res['brief']}", False
+        return f"CLEANED [session={res['session_id']} | scope={res['scope']} | deleted={res['deleted']} entries]", False
     if name == "kb_save":
         res = knowledge_store.kb_save(
             key=args["key"],
