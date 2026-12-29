@@ -528,13 +528,15 @@ Tested on an Apple M3 Pro (18 GB RAM, macOS):
   <img src="assets/brk-token-carry-comparison.svg" alt="Measured Token Reduction Comparison" width="100%" />
 </p>
 
-| Operation | Raw est. tokens | Returned est. tokens | Cut |
+| Operation | Raw est. tokens | Returned est. tokens | Per-call cut |
 | --- | ---: | ---: | ---: |
-| `repo_map` (on this repo) | 12,015 | 330 | **97.3%** |
-| `read_slice` repeat (200-line file) | 423 | 24 | **94.3%** |
-| `run_compact` (203-line noisy log) | 706 | 40 | **94.3%** |
+| `repo_map` (vs reading every indexed file) | 120,354 | 1,821 | **98.5%** |
+| `read_slice` (**repeat** of unchanged 200-line file) | 2,546 | 24 | **99.1%** |
+| `read_slice` (**first** read of full 200-line file) | 2,546 | 2,782 | **0%** *(line numbers add ~9%)* |
+| `run_compact` (203-line repeated/progress log) | 1,309 | 24 | **98.2%** |
+| `run_compact` (202-line unique test output) | 3,461 | 357 | **89.7%** |
 
-An honest note about "95% reduction": nothing shrinks a one-line question or a final code patch by 95%. You see 90–97% cuts on discovery, repeated reads, noisy build logs, and grunt work handed off to a local model.
+These are single-call estimates (`ceil(chars / 4)`), not a blanket discount on your total bill. Your system prompt, chat history, MCP tool schemas, and generated code aren't shrunk by these tools. What they actually do is simple: skip re-reading files, ignore noise in long logs, and keep what you learn between sessions.
 
 ---
 
