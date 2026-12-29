@@ -557,6 +557,8 @@ def get_db_explorer(root: str | Path = ".", scope: str = "both", log_limit: int 
                 e["status"] = st
                 e["stale_files"] = stale_files
                 e["file_status"] = file_status
+                e["stored_tokens"] = telemetry.estimate_tokens(f"{e['key']}: {e['summary']}")
+                e["save_per_reuse"] = max(0, int(e["tokens_burnt_origin"]) - int(e["stored_tokens"]))
                 entries_out.append(e)
                 info["counts"]["entries"] += 1
                 if st == "STALE":
@@ -599,6 +601,12 @@ def get_db_explorer(root: str | Path = ".", scope: str = "both", log_limit: int 
     logs_out.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
     logs_out = logs_out[:lim]
 
+    total_origin = sum(d["total_origin_tokens"] for d in databases)
+    total_saved = sum(d["total_saved_tokens"] for d in databases)
+    total_stored = sum(int(e.get("stored_tokens", 0)) for e in entries_out)
+    total_save_per_reuse = sum(int(e.get("save_per_reuse", 0)) for e in entries_out)
+    entries_out.sort(key=lambda e: (-int(e.get("tokens_burnt_origin", 0)), -int(e.get("hits", 0)), e.get("key", "")))
+
     return {
         "project": base.name,
         "scope": norm,
@@ -610,6 +618,10 @@ def get_db_explorer(root: str | Path = ".", scope: str = "both", log_limit: int 
             "query_log": sum(d["counts"]["query_log"] for d in databases),
             "confirmations": len(confirmations_out),
             "meta": len(meta_out),
+            "origin_tokens": total_origin,
+            "saved_tokens": total_saved,
+            "stored_tokens": total_stored,
+            "save_per_reuse": total_save_per_reuse,
         },
         "by_kind": by_kind,
         "by_topic": by_topic,
@@ -914,7 +926,11 @@ def kb_brief(
         conn, _ = _open_store(base, sc)
         try:
             for e in elist:
-                conn.execute("UPDATE entries SET hits=hits+1 WHERE key=?", (e["key"],))
+                share = max(0, int(e["tokens_burnt_origin"]) - (sent_tok // max(1, len(chosen)))) if origin_sum > 0 else 0
+                conn.execute(
+                    "UPDATE entries SET hits=hits+1, tokens_saved_total=tokens_saved_total+? WHERE key=?",
+                    (share, e["key"]),
+                )
             sc_orig = sum(int(e["tokens_burnt_origin"]) for e in elist)
             if origin_sum > 0:
                 cur_sv = int(_get_meta(conn, "total_carry_forward_tokens_saved", "0"))

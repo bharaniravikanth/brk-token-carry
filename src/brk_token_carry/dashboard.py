@@ -494,6 +494,24 @@ HTML_TEMPLATE = r"""<!doctype html>
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow-y: auto;
   }
+  .tok-strip {
+    display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 10px;
+    padding: 12px 18px; border-bottom: 1px solid var(--border); background: rgba(255, 255, 255, 0.015);
+  }
+  @media (max-width: 820px) { .tok-strip { grid-template-columns: repeat(2, 1fr); } }
+  .tok-stat {
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px;
+  }
+  .tok-stat-k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; }
+  .tok-stat-v { font-size: 20px; font-weight: 750; margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .tok-stat-s { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .ecard-tokbar {
+    margin-top: 9px; padding-top: 8px; border-top: 1px solid rgba(49, 54, 71, 0.7);
+  }
+  .ecard-toknums {
+    display: flex; justify-content: space-between; font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-bottom: 4px;
+  }
   .file-row {
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
     padding: 7px 10px; border-radius: 9px; background: var(--card-2); border: 1px solid var(--border);
@@ -616,9 +634,11 @@ HTML_TEMPLATE = r"""<!doctype html>
   <!-- Interactive Graphical SQLite Data Explorer -->
   <section class="node explorer-wrap" id="explorerSection">
     <div class="node-hdr">
-      <span><i class="dot" style="background:var(--kb)"></i>SQLite Data Explorer · Click any database, table, chart bar, or row to inspect</span>
+      <span><i class="dot" style="background:var(--kb)"></i>SQLite Data &amp; Tokens Saved Explorer · Click any DB, table, bar, or row</span>
       <span id="expTotals">Loading SQLite...</span>
     </div>
+
+    <div class="tok-strip" id="expTokStrip"></div>
 
     <div class="exp-graph" id="expGraph">
       <svg class="exp-wires" id="expWires"></svg>
@@ -705,14 +725,14 @@ const SAMPLE_EXPLORER = {
     { scope: "repo", label: "kb.db", db_path: ".brk-token-carry/kb.db", exists: true, size_bytes: 45056, schema_version: "4", total_origin_tokens: 42000, total_saved_tokens: 38000, counts: { entries: 2, query_log: 2, confirmations: 1, meta: 3, fresh: 1, stale: 1 } },
     { scope: "global", label: "global_kb.db", db_path: "~/.brk-token-carry/global_kb.db", exists: true, size_bytes: 40960, schema_version: "4", total_origin_tokens: 8000, total_saved_tokens: 7200, counts: { entries: 1, query_log: 0, confirmations: 1, meta: 3, fresh: 1, stale: 0 } }
   ],
-  totals: { entries: 3, fresh: 2, stale: 1, query_log: 2, confirmations: 2, meta: 6 },
+  totals: { entries: 3, fresh: 2, stale: 1, query_log: 2, confirmations: 2, meta: 6, origin_tokens: 23000, saved_tokens: 45200, stored_tokens: 68, save_per_reuse: 22932 },
   by_kind: { arch: 1, command: 1, fact: 1 },
   by_topic: { auth: 1, build: 1, standards: 1 },
   by_log_tool: { repo_map: 1, kb_brief: 1 },
   entries: [
-    { id: "kb_001", key: "auth-flow", scope: "repo", topic: "auth", kind: "arch", summary: "verify() checks HS256 bearer tokens before hitting route handlers.", source_files: ["src/auth.py"], file_hashes: { "src/auth.py": "a1b2c3d4e5f6" }, file_status: [{ path: "src/auth.py", saved_hash: "a1b2c3d4e5f6", current_hash: "ff0011223344", status: "STALE" }], status: "STALE", stale_files: ["src/auth.py"], created_by_host: "claude", updated_by_host: "kiro", updated_at: "2026-12-29T08:00:00Z", hits: 4, tokens_burnt_origin: 12000, tokens_saved_total: 10800 },
-    { id: "kb_002", key: "test-cmd", scope: "repo", topic: "build", kind: "command", summary: "Run pytest -q via run_compact to trim noisy output.", source_files: [], file_hashes: {}, file_status: [], status: "FRESH", stale_files: [], created_by_host: "antigravity", updated_by_host: "antigravity", updated_at: "2026-12-29T08:15:00Z", hits: 2, tokens_burnt_origin: 3000, tokens_saved_total: 2700 },
-    { id: "gkb_001", key: "structured-logs", scope: "global", topic: "standards", kind: "fact", summary: "Use structured key-value logs across all services.", source_files: [], file_hashes: {}, file_status: [], status: "FRESH", stale_files: [], created_by_host: "kiro", updated_by_host: "kiro", updated_at: "2026-12-29T07:30:00Z", hits: 7, tokens_burnt_origin: 8000, tokens_saved_total: 7200 }
+    { id: "kb_001", key: "auth-flow", scope: "repo", topic: "auth", kind: "arch", summary: "verify() checks HS256 bearer tokens before hitting route handlers.", source_files: ["src/auth.py"], file_hashes: { "src/auth.py": "a1b2c3d4e5f6" }, file_status: [{ path: "src/auth.py", saved_hash: "a1b2c3d4e5f6", current_hash: "ff0011223344", status: "STALE" }], status: "STALE", stale_files: ["src/auth.py"], created_by_host: "claude", updated_by_host: "kiro", updated_at: "2026-12-29T08:00:00Z", hits: 4, tokens_burnt_origin: 12000, tokens_saved_total: 10800, stored_tokens: 20, save_per_reuse: 11980 },
+    { id: "kb_002", key: "test-cmd", scope: "repo", topic: "build", kind: "command", summary: "Run pytest -q via run_compact to trim noisy output.", source_files: [], file_hashes: {}, file_status: [], status: "FRESH", stale_files: [], created_by_host: "antigravity", updated_by_host: "antigravity", updated_at: "2026-12-29T08:15:00Z", hits: 2, tokens_burnt_origin: 3000, tokens_saved_total: 2700, stored_tokens: 16, save_per_reuse: 2984 },
+    { id: "gkb_001", key: "structured-logs", scope: "global", topic: "standards", kind: "fact", summary: "Use structured key-value logs across all services.", source_files: [], file_hashes: {}, file_status: [], status: "FRESH", stale_files: [], created_by_host: "kiro", updated_by_host: "kiro", updated_at: "2026-12-29T07:30:00Z", hits: 7, tokens_burnt_origin: 8000, tokens_saved_total: 7200, stored_tokens: 18, save_per_reuse: 7982 }
   ],
   query_log: [
     { id: 2, scope: "repo", ts: "2026-12-29T08:30:00Z", session_id: "claude-s1", host: "claude", tool: "repo_map", query_text: '{"root":"src"}', result_text: "src/auth.py (42L): def verify", raw_est_tokens: 4, sent_est_tokens: 9 },
@@ -938,7 +958,8 @@ function inspectEntry(e) {
       <div class="kv-box"><div class="kv-k">Entry ID</div><div class="kv-v">${esc(e.id)}</div></div>
       <div class="kv-box"><div class="kv-k">Database</div><div class="kv-v">${esc(e.scope === 'global' ? 'global_kb.db' : 'kb.db')}</div></div>
       <div class="kv-box"><div class="kv-k">Hits (Reused)</div><div class="kv-v">${fmt(e.hits)}</div></div>
-      <div class="kv-box"><div class="kv-k">Origin Burnt / Saved</div><div class="kv-v">${fmt(e.tokens_burnt_origin)} / ${fmt(e.tokens_saved_total)} tok</div></div>
+      <div class="kv-box"><div class="kv-k">Origin Invested / Saved Total</div><div class="kv-v">${fmt(e.tokens_burnt_origin)} / ${fmt(e.tokens_saved_total)} tok</div></div>
+      <div class="kv-box"><div class="kv-k">Stored Size / Next Reuse Cut</div><div class="kv-v">${fmt(e.stored_tokens || 0)} tok · save ${fmt(e.save_per_reuse || 0)}</div></div>
       <div class="kv-box"><div class="kv-k">Created / Updated Host</div><div class="kv-v">${esc(e.created_by_host || '-')} / ${esc(e.updated_by_host || '-')}</div></div>
       <div class="kv-box"><div class="kv-k">Updated At</div><div class="kv-v">${esc((e.updated_at || '').replace('T', ' ').slice(0, 19))}</div></div>
     </div>
@@ -990,7 +1011,21 @@ function renderExplorer() {
   const d = expState.data;
   if (!d) return;
   const q = expState.search.trim().toLowerCase();
-  el("expTotals").textContent = `${d.totals.entries} notes · ${d.totals.query_log} logged · ${d.totals.confirmations} confirms · ${d.totals.meta} meta`;
+  el("expTotals").textContent = `${d.totals.entries} notes · ${d.totals.query_log} logged · ${fmt(d.totals.saved_tokens || 0)} tok saved`;
+
+  // Top token strip (updates when filtering by DB scope!)
+  const activeDbs = (d.databases || []).filter(db => expState.scope === "both" || db.scope === expState.scope);
+  const stripOrig = activeDbs.reduce((a, x) => a + Number(x.total_origin_tokens || 0), 0);
+  const stripSaved = activeDbs.reduce((a, x) => a + Number(x.total_saved_tokens || 0), 0);
+  const scopedAllEntries = (d.entries || []).filter(e => expState.scope === "both" || e.scope === expState.scope);
+  const stripStored = scopedAllEntries.reduce((a, x) => a + Number(x.stored_tokens || 0), 0);
+  const stripReuse = scopedAllEntries.reduce((a, x) => a + Number(x.save_per_reuse || 0), 0);
+  const ratioPct = stripOrig > 0 ? Math.round(((stripOrig - stripStored) / stripOrig) * 1000) / 10 : 0;
+  el("expTokStrip").innerHTML = `
+    <div class="tok-stat"><div class="tok-stat-k">Origin Invested</div><div class="tok-stat-v" style="color:var(--burnt)">${fmt(stripOrig)}</div><div class="tok-stat-s">tok spent learning ${scopedAllEntries.length} note(s)</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Stored in SQLite</div><div class="tok-stat-v" style="color:var(--avail)">${fmt(stripStored)}</div><div class="tok-stat-s">compact tok sent on brief (${ratioPct}% smaller)</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Saved Already</div><div class="tok-stat-v" style="color:var(--saved)">${fmt(stripSaved)}</div><div class="tok-stat-s">cumulative carry-forward tok saved</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Est. Save / Reuse</div><div class="tok-stat-v" style="color:var(--kb)">${fmt(stripReuse)}</div><div class="tok-stat-s">est. tok avoided each new session</div></div>`;
 
   // 1. Database nodes
   el("expDbNodes").innerHTML = (d.databases || []).map(db => {
@@ -999,7 +1034,8 @@ function renderExplorer() {
     const col = db.scope === "global" ? "var(--kb)" : "#93c5fd";
     return `<button class="gnode ${active ? 'active' : ''}" data-scope="${esc(db.scope)}">
       <div class="gnode-top"><span><i class="dot" style="background:${col}"></i>${esc(db.label)}</span><span style="color:var(--muted);font-size:11px;">${db.exists ? fmtBytes(db.size_bytes) : 'empty'}</span></div>
-      <div class="gnode-sub">v${esc(db.schema_version)} · ${c.entries} notes · ${c.query_log} log</div>
+      <div class="gnode-sub">${c.entries} notes · ${c.query_log} log · v${esc(db.schema_version)}</div>
+      <div class="gnode-sub" style="color:var(--saved);">orig ${fmt(db.total_origin_tokens)} · saved ${fmt(db.total_saved_tokens)}</div>
     </button>`;
   }).join("");
   el("expDbNodes").querySelectorAll(".gnode").forEach(b => {
@@ -1053,20 +1089,26 @@ function renderExplorer() {
     }));
 
     const kMap = {}, tMap = {};
-    scopedEntries.forEach(e => { kMap[e.kind] = (kMap[e.kind]||0)+1; tMap[e.topic] = (tMap[e.topic]||0)+1; });
-    const kMax = Math.max(1, ...Object.values(kMap));
-    br.innerHTML = Object.entries(kMap).sort((a,b)=>b[1]-a[1]).map(([k,v]) =>
-      `<button class="hbar-btn ${expState.kind===k?'active':''}" data-kind="${esc(k)}">
-        <div class="hbar-top"><span>${esc(k)}</span><span style="color:var(--muted)">${v}</span></div>
-        <div class="bar-track" style="margin-top:0;height:6px;"><div style="width:${(v/kMax)*100}%;background:var(--kb);height:100%;border-radius:999px;"></div></div>
-      </button>`
-    ).join("") || `<div class="kpi-sub">No entries yet.</div>`;
+    scopedEntries.forEach(e => {
+      kMap[e.kind] ||= { cnt: 0, orig: 0, reuse: 0 };
+      kMap[e.kind].cnt += 1; kMap[e.kind].orig += Number(e.tokens_burnt_origin || 0); kMap[e.kind].reuse += Number(e.save_per_reuse || 0);
+      tMap[e.topic] ||= { cnt: 0, orig: 0 };
+      tMap[e.topic].cnt += 1; tMap[e.topic].orig += Number(e.tokens_burnt_origin || 0);
+    });
+    const kMax = Math.max(1, ...Object.values(kMap).map(x => x.reuse || x.orig || x.cnt));
+    br.innerHTML = Object.entries(kMap).sort((a,b)=>(b[1].reuse - a[1].reuse) || (b[1].cnt - a[1].cnt)).map(([k, info]) => {
+      const val = info.reuse || info.orig || info.cnt;
+      return `<button class="hbar-btn ${expState.kind===k?'active':''}" data-kind="${esc(k)}">
+        <div class="hbar-top"><span>${esc(k)} <span style="color:var(--muted)">(${info.cnt})</span></span><span style="color:var(--saved);font-family:ui-monospace,Menlo,monospace;">orig ${fmt(info.orig)} · save ${fmt(info.reuse)}/reuse</span></div>
+        <div class="bar-track" style="margin-top:0;height:6px;"><div style="width:${Math.max(3, (val/kMax)*100)}%;background:var(--saved);height:100%;border-radius:999px;"></div></div>
+      </button>`;
+    }).join("") || `<div class="kpi-sub">No entries yet.</div>`;
     br.querySelectorAll("[data-kind]").forEach(btn => btn.addEventListener("click", () => {
       expState.kind = expState.kind === btn.dataset.kind ? "" : btn.dataset.kind; renderExplorer();
     }));
 
-    tp.innerHTML = Object.entries(tMap).sort((a,b)=>b[1]-a[1]).map(([t,v]) =>
-      `<button class="chip ${expState.topic===t?'selected':''}" data-topic="${esc(t)}">${esc(t)} (${v})</button>`
+    tp.innerHTML = Object.entries(tMap).sort((a,b)=>(b[1].orig - a[1].orig) || (b[1].cnt - a[1].cnt)).map(([t, info]) =>
+      `<button class="chip ${expState.topic===t?'selected':''}" data-topic="${esc(t)}">${esc(t)} · ${fmt(info.orig)} tok</button>`
     ).join("");
     tp.querySelectorAll("[data-topic]").forEach(btn => btn.addEventListener("click", () => {
       expState.topic = expState.topic === btn.dataset.topic ? "" : btn.dataset.topic; renderExplorer();
@@ -1115,8 +1157,13 @@ function renderExplorer() {
       (!q || `${e.key} ${e.summary} ${e.topic} ${e.kind} ${(e.source_files||[]).join(' ')}`.toLowerCase().includes(q))
     );
     el("expShowing").textContent = `${rows.length} of ${scopedEntries.length} note(s)`;
-    cont.innerHTML = rows.length ? `<div class="entry-grid">${rows.map((e, i) => `
-      <button class="ecard" data-eidx="${i}">
+    cont.innerHTML = rows.length ? `<div class="entry-grid">${rows.map((e, i) => {
+      const orig = Number(e.tokens_burnt_origin || 0);
+      const stored = Number(e.stored_tokens || 0);
+      const saveReuse = Number(e.save_per_reuse || 0);
+      const savedPct = orig > 0 ? Math.max(0, Math.min(100, Math.round(((orig - stored) / orig) * 100))) : 0;
+      const savedDone = Number(e.tokens_saved_total || 0);
+      return `<button class="ecard" data-eidx="${i}">
         <div class="ecard-badges">
           <span class="tag ${e.scope==='global'?'global':'repo'}">${esc(e.scope)}</span>
           <span class="tag ${e.status==='STALE'?'stale':'fresh'}">${esc(e.status)}</span>
@@ -1124,8 +1171,18 @@ function renderExplorer() {
         </div>
         <div class="ecard-key">${esc(e.key)}</div>
         <div class="ecard-sum">${esc(e.summary)}</div>
-        <div class="ecard-foot"><span>${(e.source_files||[]).length} file(s) · ${fmt(e.hits)} hits</span><span>${fmt(e.tokens_burnt_origin)} tok</span></div>
-      </button>`).join("")}</div>` : `<div class="kpi-sub" style="padding:20px;">No matching entries found in SQLite.</div>`;
+        <div class="ecard-tokbar">
+          <div class="ecard-toknums">
+            <span style="color:var(--burnt)">orig ${fmt(orig)} → ${fmt(stored)} tok</span>
+            <span style="color:var(--saved)">${orig > 0 ? `save ${fmt(saveReuse)}/reuse` : `${fmt(stored)} stored`}</span>
+          </div>
+          <div class="bar-track" style="margin-top:0;height:6px;">
+            <div style="width:${orig > 0 ? savedPct : 100}%;background:${orig > 0 ? 'var(--saved)' : 'var(--avail)'};height:100%;border-radius:999px;"></div>
+          </div>
+        </div>
+        <div class="ecard-foot"><span>${(e.source_files||[]).length} file(s) · ${fmt(e.hits)} hits</span><span>${savedDone > 0 ? `${fmt(savedDone)} saved` : 'click to inspect'}</span></div>
+      </button>`;
+    }).join("")}</div>` : `<div class="kpi-sub" style="padding:20px;">No matching entries found in SQLite.</div>`;
     cont.querySelectorAll(".ecard").forEach(btn => btn.addEventListener("click", () => inspectEntry(rows[Number(btn.dataset.eidx)])));
   } else if (expState.table === "query_log") {
     const rows = scopedLogs.filter(r =>
@@ -1133,15 +1190,15 @@ function renderExplorer() {
       (!q || `${r.tool} ${r.host} ${r.session_id} ${r.query_text} ${r.result_text}`.toLowerCase().includes(q))
     );
     el("expShowing").textContent = `${rows.length} of ${scopedLogs.length} log row(s)`;
-    cont.innerHTML = rows.length ? `<div style="padding:6px 12px 14px;overflow-x:auto;"><table><thead><tr><th>ID</th><th>Time</th><th>DB</th><th>Host</th><th>Tool</th><th>Tokens</th><th>Query preview</th></tr></thead><tbody>${rows.map((r,i) => `
+    cont.innerHTML = rows.length ? `<div style="padding:6px 12px 14px;overflow-x:auto;"><table><thead><tr><th>ID</th><th>Time</th><th>DB</th><th>Tool</th><th>Tokens (Q → R)</th><th>Saved Query</th><th>Saved Result</th></tr></thead><tbody>${rows.map((r,i) => `
       <tr class="click-row" data-lidx="${i}">
         <td>#${esc(r.id)}</td>
         <td class="plain">${esc((r.ts||'').replace('T',' ').slice(0,19))}</td>
         <td><span class="tag ${r.scope==='global'?'global':'repo'}">${esc(r.scope)}</span></td>
-        <td>${esc(r.host)}</td>
         <td style="color:var(--avail)">${esc(r.tool)}</td>
         <td>${fmt(r.raw_est_tokens)} → ${fmt(r.sent_est_tokens)}</td>
-        <td class="plain">${esc((r.query_text||'').replace(/\s+/g,' ').slice(0,95))}</td>
+        <td class="plain">${esc((r.query_text||'').replace(/\s+/g,' ').slice(0,48))}</td>
+        <td class="plain">${esc((r.result_text||'').replace(/\s+/g,' ').slice(0,68))}</td>
       </tr>`).join("")}</tbody></table></div>` : `<div class="kpi-sub" style="padding:20px;">No matching query_log rows.</div>`;
     cont.querySelectorAll(".click-row").forEach(tr => tr.addEventListener("click", () => inspectLog(rows[Number(tr.dataset.lidx)])));
   } else if (expState.table === "confirmations") {

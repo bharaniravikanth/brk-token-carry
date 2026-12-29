@@ -445,6 +445,8 @@ class TestBrkTokenCarry(unittest.TestCase):
         src.write_text("def run(): return 1\n", encoding="utf-8")
         knowledge_store.kb_save("svc-arch", "run() returns status code 1.", topic="arch", kind="arch", source_files=[str(src)], tokens_burnt=4000, root=self.tmp_path, scope="repo")
         knowledge_store.kb_save("global-tip", "Keep logs structured.", topic="standards", kind="fact", tokens_burnt=2000, root=self.tmp_path, scope="global")
+        # Reusing via kb_brief should credit per-entry tokens_saved_total too
+        knowledge_store.kb_brief(root=self.tmp_path, scope="both", session_id="brief-s1", require_confirm=False)
         knowledge_store.log_exchange("repo_map", '{"root":"."}', "svc.py (1L)", root=self.tmp_path, scope="repo", host="antigravity")
         src.write_text("def run(): return 2\n", encoding="utf-8")
 
@@ -453,10 +455,15 @@ class TestBrkTokenCarry(unittest.TestCase):
         self.assertEqual(exp["totals"]["fresh"], 1)
         self.assertEqual(exp["totals"]["stale"], 1)
         self.assertEqual(exp["totals"]["query_log"], 1)
+        self.assertEqual(exp["totals"]["origin_tokens"], 6000)
+        self.assertGreater(exp["totals"]["saved_tokens"], 5000)
+        self.assertGreater(exp["totals"]["stored_tokens"], 0)
+        self.assertGreater(exp["totals"]["save_per_reuse"], 5000)
         self.assertEqual(exp["by_kind"], {"arch": 1, "fact": 1})
         stale_entry = next(e for e in exp["entries"] if e["key"] == "svc-arch")
         self.assertEqual(stale_entry["status"], "STALE")
         self.assertEqual(stale_entry["file_status"][0]["status"], "STALE")
+        self.assertGreater(stale_entry["tokens_saved_total"], 3000)
 
         out = dashboard.export_html(self.tmp_path / "explorer.html", root=self.tmp_path)
         html = out.read_text(encoding="utf-8")
