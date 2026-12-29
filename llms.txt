@@ -1,0 +1,18 @@
+# brk-token-carry
+
+> Zero-dependency MCP server and CLI (Python, Java 21, Go, Rust, Node.js, Ruby) that cuts wasted LLM tokens and shares persistent SQLite memory (WAL + FTS5 + auto-persisted `query_log`) across Claude Code, Gemini CLI, Antigravity, GitHub Copilot, and AWS Kiro.
+
+## Key capabilities
+- **Persistent cross-session SQLite KB (`kb.db` + `global_kb.db`, schema v4):** `kb_brief`, `kb_confirm`, `kb_save` (auto-persist, no save prompt), `kb_recall` (FTS5 BM25), `kb_export` (Markdown card for non-MCP web chats), `kb_delete`.
+- **Automatic query/result logging (`query_log`):** Secrets redacted (`[REDACTED]`), truncated to 2,000/4,000 chars, toggleable via `BRK_TOKEN_CARRY_AUTO_PERSIST=0`.
+- **Discovery & context compression:** `repo_map` (24+ extensions on Python/Node/Ruby; core set on Java/Go/Rust), `read_slice` (SHA-256 unchanged cache), `run_compact` (archives raw logs under `~/.brk-token-carry/logs/`).
+- **Local/cheap offloading:** `local_worker` tries `ollama` -> `openai_compat` -> `anthropic` (`claude-haiku-5-5`) -> `gemini` (`gemini-helium`).
+- **Session metrics UI:** `brk-token-carry ui` serves a local zero-dependency Comfy-style Token Board showing Tokens Available, Burnt, Saved, KB health, and `query_log` count.
+
+## Docs
+- [README.md](README.md): Full architecture, Mermaid flow/sequence diagrams for every host, measured cuts, and runtime guides.
+- [HOW_TO_USE.md](HOW_TO_USE.md): Global and per-repo setup across Claude Code, Gemini CLI / Antigravity, GitHub Copilot, and AWS Kiro.
+- [RUNTIMES.md](RUNTIMES.md): Installing and building Python, Java 21, Go, Rust, Node.js, and Ruby runtimes with zero dependencies.
+- [skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md): Agent workflow skill definition.
+- [CONTRIBUTING.md](CONTRIBUTING.md): Testing and PR guidelines.
+- [SECURITY.md](SECURITY.md): Local storage model, secret redaction, and vulnerability reporting.

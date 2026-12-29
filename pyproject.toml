@@ -5,11 +5,45 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "brk-token-carry"
 version = "1.3.0"
-description = "Zero-dependency MCP server & CLI (Python, Java 21, Go, Rust, Node.js, Ruby) with 24+ repo_map extensions, Comfy-style session token UI, and shared cross-session KB."
+description = "Cut LLM token waste across Claude Code, Gemini CLI, Antigravity, GitHub Copilot, and AWS Kiro. Zero-dependency MCP server & CLI (Python, Java 21, Go, Rust, Node.js, Ruby) with shared SQLite memory, repo maps, slice caching, log compaction, and local Ollama offloading."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Bharani Ravi Kanth" }]
+keywords = [
+  "mcp",
+  "mcp-server",
+  "model-context-protocol",
+  "token-optimization",
+  "context-engineering",
+  "llm-memory",
+  "claude-code",
+  "github-copilot",
+  "gemini-cli",
+  "aws-kiro",
+  "antigravity",
+  "sqlite",
+  "fts5",
+  "ollama",
+  "zero-dependencies",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/bharaniravikanth/brk-token-carry"
+Repository = "https://github.com/bharaniravikanth/brk-token-carry"
+Issues = "https://github.com/bharaniravikanth/brk-token-carry/issues"
+Documentation = "https://github.com/bharaniravikanth/brk-token-carry#readme"
 
 [project.scripts]
 brk-token-carry = "brk_token_carry.cli:main"

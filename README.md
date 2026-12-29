@@ -1,5 +1,16 @@
 # brk-token-carry
 
+**Cut wasted LLM tokens across Claude Code, Gemini CLI, Antigravity, GitHub Copilot, and AWS Kiro — with zero dependencies and shared cross-session SQLite memory.**
+
+<p align="center">
+  <a href="https://github.com/bharaniravikanth/brk-token-carry/actions/workflows/ci.yml"><img src="https://github.com/bharaniravikanth/brk-token-carry/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/MCP-2024--11--05-2f81f7" alt="MCP protocol 2024-11-05" />
+  <img src="https://img.shields.io/badge/dependencies-zero-2ea043" alt="Zero external dependencies" />
+  <img src="https://img.shields.io/badge/runtimes-Python%20%7C%20Java%2021%20%7C%20Go%20%7C%20Rust%20%7C%20Node%20%7C%20Ruby-6e7681" alt="6 runtimes" />
+  <img src="https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-0f766e" alt="SQLite WAL and FTS5" />
+</p>
+
 Every AI coding tool runs into the same annoying problem. You start a fresh chat, and before you even ask your real question, it burns through thousands of tokens re-reading files it saw yesterday, swallowing 500-line Maven or `cargo test` logs, and forgetting every single note you spent an hour explaining to it.
 
 I built `brk-token-carry` to sit quietly between your editor and your repo. It works across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro** — and you can even export a short card for web chats that don't support MCP at all. There are no pip installs, no Maven dependencies, no npm packages, no crates, no Go modules, and no Ruby gems. Pick **Python, Java 21, Go, Rust, Node.js, or Ruby** — all six talk to the exact same files and SQLite databases on disk.
@@ -39,6 +50,7 @@ I built `brk-token-carry` to sit quietly between your editor and your repo. It w
 12. [Full tool and CLI reference](#12-full-tool-and-cli-reference)
 13. [Environment variables](#13-environment-variables)
 14. [Common gotchas and privacy](#14-common-gotchas-and-privacy)
+15. [FAQ](#15-faq)
 
 ---
 
@@ -896,6 +908,23 @@ Inputs longer than 40,000 characters are trimmed before sending to the worker mo
 - **Reset local state:** Run `brk-token-carry kb clean --scope both`, or delete `~/.brk-token-carry/telemetry.jsonl` / `slice_cache.json`.
 - **Privacy:** Everything lives on your machine. No phone-home analytics, no background uploads. Cloud APIs are only called if you configure keys and hit a `local_worker` fallback route, and keys matched by the redactor never land in `query_log`.
 
+## 15. FAQ
+
+### How do I reduce Claude Code, Copilot, Gemini CLI, or AWS Kiro token usage without changing models?
+Block noisy folders with ignore files (`.claudeignore`, `.copilotignore`, `.geminiignore`, `.kiroignore`), map directories with `repo_map` instead of opening full files, read only bounded ranges with `read_slice`, wrap long builds/tests in `run_compact`, and carry forward verified project notes across sessions in SQLite (`kb.db` + `global_kb.db`).
+
+### Can I share project memory between different editors and runtimes?
+Yes. All six runtimes (Python, Java 21, Go, Rust, Node.js, and Ruby) read and write the exact same SQLite schema v4 files (`.brk-token-carry/kb.db` and `~/.brk-token-carry/global_kb.db`), `slice_cache.json`, and `telemetry.jsonl`. A note saved from Rust inside Copilot appears right away as `[FRESH]` in Java inside Kiro or Python inside Antigravity.
+
+### Does `brk-token-carry` require Python if I only use Java, Go, Rust, Node.js, or Ruby?
+Only the setup helpers (`init`, `install-global`), `kb bootstrap`, `kb log`, `handoff`, and the live `brk-token-carry ui` web board use Python. The MCP server and CLI tools run standalone in Java 21+, Go 1.22+, Rust 1.78+, Node.js 18+, or Ruby 2.6+ with zero external packages.
+
+### Does it send my code or notes to the cloud?
+No. Everything lives on your machine under `<repo>/.brk-token-carry/` and `~/.brk-token-carry/`. Cloud APIs are only contacted when you explicitly call `local_worker` and have no local Ollama server running (with `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `BRK_TOKEN_CARRY_OPENAI_URL` configured).
+
+### How do I turn off automatic SQLite query logging?
+Set `BRK_TOKEN_CARRY_AUTO_PERSIST=0` in your editor's MCP `env` block or shell environment. When enabled (the default), known API key formats and bearer tokens are scrubbed to `[REDACTED]` before writing to `query_log`.
+
 ## License
 
-MIT — see [LICENSE](LICENSE). Further reading: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**.
+MIT — see [LICENSE](LICENSE). Further reading: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[CONTRIBUTING.md](CONTRIBUTING.md)** · **[SECURITY.md](SECURITY.md)** · **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)** · **[llms.txt](llms.txt)**.

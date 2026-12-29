@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an improvement, new runtime, or editor adapter
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you hitting?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed idea
+    validations:
+      required: true

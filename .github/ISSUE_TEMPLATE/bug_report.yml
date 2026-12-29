@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a bug in any runtime or host setup
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      options: ["Python", "Java 21", "Go", "Rust", "Node.js", "Ruby", "CLI / UI"]
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: AI Host
+      options: ["Claude Code", "Gemini CLI", "Antigravity", "GitHub Copilot (VS Code)", "AWS Kiro", "CLI / Web export"]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual output
+    validations:
+      required: true
