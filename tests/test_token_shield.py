@@ -185,6 +185,7 @@ class TestTokenShield(unittest.TestCase):
                 "repo_map",
                 "read_slice",
                 "local_worker",
+                "session_metrics",
                 "get_stats",
             ],
         )
@@ -279,6 +280,34 @@ class TestTokenShield(unittest.TestCase):
         m_gem.assert_not_called()
         self.assertEqual(res["route"], "anthropic:claude-haiku-5-5")
         self.assertEqual(res["result"], "haiku answer")
+
+
+    def test_dashboard_sessions_budget_and_html_export(self) -> None:
+        from token_shield import dashboard, knowledge_store, telemetry
+        telemetry.record("repo_map", 48000, 1200, host="claude", session_id="claude-a", note="spring-orders")
+        telemetry.record("run_compact", 16000, 800, host="claude", session_id="claude-a", note="mvn test")
+        telemetry.record("local_worker", 40000, 1000, host="kiro", session_id="kiro-b", note="ollama:qwen2.5:7b")
+        knowledge_store.kb_save("orders-api", "GET /orders returns JSON list", root=self.tmp_path, scope="repo", host="kiro")
+
+        dashboard.save_budget(100_000)
+        snap_a = dashboard.build_snapshot(root=self.tmp_path, session_id="claude-a")
+        self.assertEqual(snap_a["budget"], 100_000)
+        self.assertEqual(snap_a["summary"]["burnt"], 500)
+        self.assertEqual(snap_a["summary"]["available"], 99_500)
+        self.assertEqual(snap_a["summary"]["saved"], 15_500)
+        self.assertEqual(snap_a["kb"]["repo_entries"], 1)
+        self.assertEqual(len(snap_a["sessions"]), 2)
+
+        txt = dashboard.format_session_metrics_text(snap_a)
+        self.assertIn("Tokens Available : 99,500", txt)
+        self.assertIn("Tokens Burnt     : 500", txt)
+        self.assertIn("Tokens Saved     : 15,500", txt)
+
+        html_out = dashboard.export_html(self.tmp_path / "board.html", root=self.tmp_path, session_id="all")
+        html_text = html_out.read_text(encoding="utf-8")
+        self.assertIn("Comfy Token Board", html_text)
+        self.assertIn("claude-a", html_text)
+        self.assertIn("kiro-b", html_text)
 
 
 if __name__ == "__main__":

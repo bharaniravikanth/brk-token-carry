@@ -132,6 +132,16 @@ export GEMINI_API_KEY="..."
 token-shield local "Extract unique error codes as JSON" --file app.log --backend gemini
 ```
 
+### Open the Comfy-style Token Board
+```bash
+# Live local dashboard (auto-refreshes every 3s, zero internet needed)
+token-shield ui --port 8765 --budget 200000
+
+# Or export a standalone offline HTML snapshot
+token-shield ui --export token-board.html
+```
+Shows **Tokens Available**, **Tokens Burnt**, and **Tokens Saved** per session with connected flow nodes, model budget presets (`Claude/Kiro 200K`, `Copilot 128K`, `Gemini 1M`, or custom), per-tool bars, host pills, KB health (`[FRESH]` / `[STALE]`), and a `Preview` button if you haven't logged any calls yet.
+
 ### Checkpoint a long chat & check stats
 ```bash
 token-shield handoff --out HANDOFF.md

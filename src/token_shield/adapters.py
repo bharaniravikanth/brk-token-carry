@@ -95,7 +95,8 @@ Keep context small and don't re-learn the same codebase twice.
 6. Read targeted ranges with `read_slice(path, start_line, end_line)`. Repeated unchanged slices return `UNCHANGED (cached sha256=...)`.
 7. Wrap noisy commands (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`.
 8. Hand off summaries, JSON extraction, and commit messages to `local_worker(task, file_path)` (Ollama -> OpenAI-compat -> Anthropic -> Gemini).
-9. Run `get_stats()` to check rough token savings across hosts and runtimes.
+9. Run `session_metrics` for per-session Available / Burnt / Saved totals, or run `token-shield ui` for the Comfy-style token board.
+10. Run `get_stats()` to check rough cumulative savings across hosts and runtimes.
 
 All 4 runtimes (Python, Java 21, Go, Rust) share the same 10 tools and state files.
 """

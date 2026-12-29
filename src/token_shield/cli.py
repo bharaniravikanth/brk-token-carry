@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import adapters, compactor, knowledge_store, local_worker, mcp_server, repo_map, slice_cache, telemetry
+from . import adapters, compactor, dashboard, knowledge_store, local_worker, mcp_server, repo_map, slice_cache, telemetry
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -96,6 +96,15 @@ def cmd_stats(args: argparse.Namespace) -> int:
         print(json.dumps(stats, indent=2))
     else:
         print(telemetry.format_stats_table(stats))
+    return 0
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    if args.export:
+        out = dashboard.export_html(args.export, root=args.root, session_id=args.session, budget=args.budget)
+        print(f"Exported Comfy Token Board snapshot -> {out}")
+        return 0
+    dashboard.serve(root=args.root, host=args.bind, port=args.port, budget=args.budget, open_browser=not args.no_open)
     return 0
 
 
@@ -220,6 +229,16 @@ def main() -> None:
     pst = sub.add_parser("stats", help="Show estimated tokens saved")
     pst.add_argument("--json", action="store_true")
     pst.set_defaults(func=cmd_stats)
+
+    pui = sub.add_parser("ui", help="Launch or export the Comfy-style session token dashboard")
+    pui.add_argument("--root", default=".", help="Project root for KB status")
+    pui.add_argument("--bind", default="127.0.0.1")
+    pui.add_argument("--port", type=int, default=8765)
+    pui.add_argument("--budget", type=int, default=None, help="Session token budget (default 200000)")
+    pui.add_argument("--session", default="all", help="Session ID when exporting")
+    pui.add_argument("--export", default=None, help="Write standalone offline HTML snapshot instead of serving")
+    pui.add_argument("--no-open", action="store_true", help="Do not auto-open browser")
+    pui.set_defaults(func=cmd_ui)
 
     pkb = sub.add_parser("kb", help="Persistent cross-session Knowledge Base (repo + global)")
     ksub = pkb.add_subparsers(dest="kb_action", required=True)

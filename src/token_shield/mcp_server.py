@@ -7,7 +7,7 @@ import sys
 import traceback
 from typing import Any
 
-from . import __version__, compactor, knowledge_store, local_worker, repo_map, slice_cache, telemetry
+from . import __version__, compactor, dashboard, knowledge_store, local_worker, repo_map, slice_cache, telemetry
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -136,6 +136,18 @@ TOOLS = [
         },
     },
     {
+        "name": "session_metrics",
+        "description": "Return per-session Tokens Available, Tokens Burnt (sent), and Tokens Saved (plus KB health). Pair with `token-shield ui` for the Comfy-style visual board.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "root": {"type": "string", "default": "."},
+                "session_id": {"type": "string", "default": "all"},
+                "budget": {"type": "integer", "default": 200000},
+            },
+        },
+    },
+    {
         "name": "get_stats",
         "description": "Show estimated tokens saved (including repo + global KB carry-forward reuse) across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -211,6 +223,13 @@ def _call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             backend=args.get("backend", "auto"),
         )
         return f"[route={res['route']}]\n{res['result']}", False
+    if name == "session_metrics":
+        snap = dashboard.build_snapshot(
+            root=args.get("root", "."),
+            session_id=args.get("session_id", "all"),
+            budget_override=int(args["budget"]) if args.get("budget") else None,
+        )
+        return dashboard.format_session_metrics_text(snap), False
     if name == "get_stats":
         return telemetry.format_stats_table(telemetry.summarize()), False
     return f"Unknown tool: {name}", True

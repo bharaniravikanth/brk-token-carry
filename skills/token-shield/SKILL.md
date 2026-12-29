@@ -21,7 +21,8 @@ Keep context small and don't re-learn the same codebase twice.
 6. Read targeted ranges with `read_slice(path, start_line, end_line)`. Repeated unchanged slices come back as `UNCHANGED (cached sha256=...)`.
 7. Wrap noisy commands (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`. Raw logs are archived locally under `~/.token-shield/logs/`.
 8. Hand off summaries, JSON extraction, and commit messages to `local_worker(task, file_path)` — tries local `ollama` first, then `openai_compat`, `anthropic`, and `gemini`.
-9. Run `get_stats()` to check rough token savings across hosts and runtimes.
+9. Run `session_metrics(budget=200000, session_id="all")` in chat — or run `token-shield ui` (or `token-shield ui --export board.html`) — to open the Comfy-style node board showing **Tokens Available**, **Tokens Burnt**, and **Tokens Saved** per session.
+10. Run `get_stats()` anytime for cumulative tool and host totals.
 
 ## Runtimes (all share the same 10 tools & state files)
 - **Python 3.10+:** `python3 -m token_shield.mcp_server`

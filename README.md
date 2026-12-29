@@ -110,6 +110,7 @@ When you pass `--backend auto`, it tries backends in this order:
 | `token-shield map [dir]` | `repo_map` | Lists files, line counts, and top symbols (Python, Java/Spring, Kotlin, Go, Rust, JS/TS, C/C++) |
 | `token-shield slice <file> [start] [end]` | `read_slice` | Reads a line range; returns `UNCHANGED` if that exact slice is already cached |
 | `token-shield local "<task>" --file <p>` | `local_worker` | Hands log summaries, commit drafts, or JSON extraction to a cheaper/local model |
+| `token-shield ui [--port 8765] [--export board.html]` | `session_metrics` | Comfy-style local node board (or chat readout) for **Tokens Available**, **Burnt**, and **Saved** per session |
 | `token-shield stats [--json]` | `get_stats` | Prints rough token savings grouped by tool and host |
 
 Extra Python-only helpers: `token-shield init`, `token-shield install-global`, `token-shield kb bootstrap`, and `token-shield handoff`.
