@@ -371,7 +371,7 @@ HTML_TEMPLATE = r"""<!doctype html>
         <option value="128000">Copilot (128K)</option>
         <option value="custom">Custom budget</option>
       </select>
-      <input id="budgetInput" type="number" min="1000" step="1000" style="width:108px;" title="Session token budget" />
+      <input id="budgetInput" type="number" min="1000" step="1" style="width:108px;" title="Session token budget" />
       <button id="saveBudgetBtn">Set Budget</button>
       <button id="liveBtn" class="active">Live 3s</button>
       <button id="refreshBtn">Refresh</button>
