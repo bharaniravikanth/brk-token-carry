@@ -566,34 +566,62 @@ HTML_TEMPLATE = r"""<!doctype html>
   tr.click-row { cursor: pointer; }
   tr.click-row:hover td { background: rgba(196, 181, 253, 0.08); }
 
-  /* Semantic & Schema Data Map Graph */
-  .sem-wrap { margin-bottom: 16px; }
-  .sem-canvas {
-    position: relative; padding: 14px 16px; border-bottom: 1px solid var(--border);
-    overflow-x: auto;
+  /* Semantic & Schema Data Map — Neural Filament Atlas */
+  .sem-wrap { margin-bottom: 16px; overflow: hidden; }
+  .sem-stage {
+    position: relative; width: 100%; height: 640px; min-height: 460px;
+    background: radial-gradient(circle at 64% 48%, #0a1017 0%, #030609 55%, #010203 100%);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    overflow: hidden; cursor: grab; user-select: none; touch-action: none;
   }
-  .sem-grid {
-    display: grid; grid-template-columns: repeat(4, minmax(195px, 1fr)); gap: 36px;
-    position: relative; z-index: 2; min-width: 820px;
+  .sem-stage.dragging { cursor: grabbing; }
+  .sem-stage:fullscreen { width: 100vw; height: 100vh; border: none; }
+  .sem-neural-canvas { display: block; width: 100%; height: 100%; }
+  .sem-hud {
+    position: absolute; top: 12px; right: 12px; z-index: 6;
+    display: flex; align-items: center; gap: 5px;
+    background: rgba(4, 8, 12, 0.72); border: 1px solid rgba(160, 210, 225, 0.22);
+    border-radius: 999px; padding: 4px 6px; backdrop-filter: blur(8px);
   }
-  .sem-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
-  .sem-col { display: flex; flex-direction: column; gap: 7px; }
-  .snode {
-    text-align: left; width: 100%; background: var(--card-2); border: 1px solid var(--border);
-    border-radius: 10px; padding: 7px 10px; color: var(--text); cursor: pointer;
-    transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+  .sem-hud button {
+    background: transparent; border: 1px solid rgba(255,255,255,0.14); color: #d8eef4;
+    border-radius: 999px; padding: 3px 9px; font-size: 11px; line-height: 1.2; cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
-  .snode:hover, .snode.selected { border-color: var(--avail); background: rgba(94, 234, 212, 0.14); }
-  .snode.neighbor { border-color: var(--kb); background: rgba(196, 181, 253, 0.11); }
-  .snode.dim { opacity: 0.25; }
-  .snode-t { display: flex; justify-content: space-between; gap: 6px; align-items: center; font-size: 11.8px; font-weight: 650; word-break: break-word; }
-  .snode-m { font-size: 10.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 2px; }
-  .sem-bars { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; padding: 12px 16px 14px; }
+  .sem-hud button:hover { border-color: #62e6ee; color: #62e6ee; background: rgba(98,230,238,0.1); }
+  .sem-hud button.active { background: #62e6ee; color: #031418; border-color: #62e6ee; font-weight: 700; }
+  .sem-empty-cta {
+    display: none; position: absolute; inset: 0; z-index: 5;
+    align-items: center; justify-content: center; flex-direction: column; gap: 10px;
+    pointer-events: none; text-align: center;
+  }
+  .sem-empty-cta.open { display: flex; }
+  .sem-empty-cta button {
+    pointer-events: auto; background: #62e6ee; color: #031418; border: none;
+    border-radius: 3px; padding: 7px 16px; font-weight: 700; font-size: 11.5px;
+    letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .sem-empty-cta button:hover { background: #9bf3f8; }
+  .sem-tooltip {
+    position: fixed; z-index: 110; pointer-events: none; display: none;
+    max-width: 280px; padding: 9px 12px; border-radius: 6px;
+    background: rgba(4, 8, 13, 0.94); border: 1px solid rgba(98, 230, 238, 0.55);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72); color: #e8f4f8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.45;
+  }
+  .sem-tooltip.open { display: block; }
+  .sem-tt-title { font-weight: 700; color: #62e6ee; font-size: 12px; margin-bottom: 3px; word-break: break-word; }
+  .sem-tt-meta { color: #9fb7c4; font-size: 10.5px; }
+  .sem-tt-tok { color: #f8fbfe; margin-top: 4px; font-weight: 600; }
+  .sem-bars { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; padding: 12px 16px 14px; background: #070b10; }
+  .sem-bars .hbar-btn { background: rgba(14, 21, 29, 0.85); border-color: rgba(160, 210, 225, 0.14); }
+  .sem-bars .hbar-btn:hover { border-color: #62e6ee; background: rgba(98, 230, 238, 0.08); }
   .rel-chip {
     display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; margin: 2px 4px 2px 0;
     border-radius: 999px; font-size: 11px; background: var(--card-2); border: 1px solid var(--border); color: var(--text); cursor: pointer;
   }
-  .rel-chip:hover { border-color: var(--avail); }
+  .rel-chip:hover { border-color: #62e6ee; }
 
   /* Slide-over Detail Inspector Drawer */
   .drawer-backdrop { display: none; position: fixed; inset: 0; background: rgba(6, 8, 13, 0.65); z-index: 90; }
@@ -748,11 +776,23 @@ HTML_TEMPLATE = r"""<!doctype html>
         <button class="chip" data-layer="notes">Saved Notes &amp; Topics</button>
         <button class="chip" data-layer="code">Code Semantics</button>
       </div>
-      <span id="semHint" style="font-size:11.5px;color:var(--muted);">Click any node to highlight its connections &amp; inspect details</span>
+      <span id="semHint" style="font-size:11.5px;color:var(--muted);">Hover to trace fibers · Click any bubble or pill to inspect · Drag to pan · Scroll to zoom</span>
     </div>
-    <div class="sem-canvas" id="semCanvas">
-      <svg class="sem-svg" id="semSvg"></svg>
-      <div class="sem-grid" id="semGrid"></div>
+    <div class="sem-stage" id="semCanvas">
+      <canvas class="sem-neural-canvas" id="semNeuralCanvas"></canvas>
+      <div class="sem-hud">
+        <button id="semZoomOutBtn" title="Zoom out">−</button>
+        <button id="semZoomInBtn" title="Zoom in">+</button>
+        <button id="semResetBtn" title="Reset camera">Reset</button>
+        <button id="semPulseBtn" class="active" title="Toggle filament shimmer">Pulse</button>
+        <button id="semFullBtn" title="Toggle fullscreen">Expand</button>
+      </div>
+      <div class="sem-empty-cta" id="semEmptyCta">
+        <div style="color:#b8d4e0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;letter-spacing:0.12em;text-transform:uppercase;">No Mapped Nodes Yet</div>
+        <div style="color:#6c8696;font-size:12px;max-width:340px;">Run a quick scan to map tool specs, source files, code symbols, and saved notes into this neural atlas.</div>
+        <button id="semEmptySyncBtn">Sync Graph</button>
+      </div>
+      <div class="sem-tooltip" id="semTooltip"></div>
     </div>
     <div class="panel-hdr" style="border-top:1px solid var(--border);font-size:10.5px;">
       <span>MCP Tool Schema Token Cost (sent per turn — click to inspect schema)</span>
@@ -849,7 +889,12 @@ HTML_TEMPLATE = r"""<!doctype html>
 const EMBEDDED_SNAPSHOT = __EMBEDDED_SNAPSHOT__;
 let state = { session: "all", budget: null, allHosts: false, live: true, timer: null };
 let expState = { data: null, scope: "both", table: "entries", kind: "", topic: "", status: "", tool: "", search: "" };
-let semState = { data: null, layer: "all", selectedId: "" };
+let semState = {
+  data: null, layer: "all", selectedId: "", hoverId: "",
+  view: { x: 0, y: 0, k: 1 }, dragging: false, dragMoved: false,
+  lastPt: { x: 0, y: 0 }, layout: null, animId: 0, pulse: true,
+  stats: { host: "Antigravity", budget: 0, used: 0, saved: 0, pctUsed: 0, pctSaved: 0 },
+};
 
 const fmt = n => Number(n || 0).toLocaleString();
 const fmtBytes = b => b >= 1048576 ? `${(b/1048576).toFixed(1)} MB` : b >= 1024 ? `${(b/1024).toFixed(1)} KB` : `${b || 0} B`;
@@ -1310,6 +1355,14 @@ function render(data) {
   sel.value = cur;
 
   const leftPct = Math.max(0, Math.round((100 - s.pct_used) * 100) / 100);
+  semState.stats = {
+    host: hLabel,
+    budget: Number(data.budget || 0),
+    used: Number(s.burnt || 0),
+    saved: Number(s.saved || 0),
+    pctUsed: Number(s.pct_used || 0),
+    pctSaved: (s.burnt + s.saved) > 0 ? Math.round((s.saved / (s.burnt + s.saved)) * 100) : 0,
+  };
   el("valAvail").textContent = fmt(s.available);
   el("pctLeft").textContent = `${leftPct}% left`;
   el("subAvail").textContent = `of ${fmt(data.budget)} token window`;
@@ -1385,44 +1438,827 @@ function render(data) {
   if (data.kb_explorer) { expState.data = data.kb_explorer; renderExplorer(); }
 }
 
-function drawSemEdges() {
-  const wrap = el("semCanvas");
-  const svg = el("semSvg");
-  const d = semState.data;
-  if (!wrap || !svg || !d) return;
-  const wr = wrap.getBoundingClientRect();
-  svg.setAttribute("viewBox", `0 0 ${wrap.scrollWidth} ${wr.height}`);
-  svg.style.width = `${wrap.scrollWidth}px`;
-  const domMap = {};
-  wrap.querySelectorAll(".snode").forEach(n => { domMap[n.dataset.nid] = n; });
-  const sel = semState.selectedId;
-  const relCol = {
-    loads_schema: "#fbbf24", has_schema: "#fbbf24", indexes_schema: "#fbbf24",
-    contains: "#93c5fd", stores: "#6ee7b7", belongs_to: "#c4b5fd", typed_as: "#c4b5fd",
-    tracks_file: "#fca5a5", defines_symbol: "#5eead4", maps_file: "#5eead4",
-    invoked_tool: "#5eead4", logs_tool: "#93c5fd", saved_note: "#6ee7b7"
+// --- Organic Neural Filament Void Atlas (zero-dep HTML5 Canvas 2D) ---
+const SEM_W = 1280, SEM_H = 720;
+function semHash(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h >>> 0;
+}
+function semRng(seed) {
+  let s = (seed >>> 0) || 1;
+  return () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function semShort(label, max = 20) {
+  const s = String(label || "").replace(/\s+/g, " ").trim();
+  return s.length <= max ? s : s.slice(0, max - 1) + "…";
+}
+function semBaseName(label) {
+  const s = String(label || "").trim();
+  const parts = s.split(/[\\/]/);
+  return parts[parts.length - 1] || s;
+}
+function semPillLabel(n) {
+  const raw = humanNodeLabel(n).replace(/\s+Spec$/i, "");
+  const shortMap = {
+    "Database Info": "DB INFO",
+    "Map Connections": "MAP LINKS",
+    "Map Items": "MAP ITEMS",
+    "Call History": "CALL LOG",
+    "Session Decisions": "DECISIONS",
+    "Saved Notes": "SAVED NOTES",
+    "Local Model Helper": "LOCAL HELPER",
+    "Keep / Reset Check": "KEEP / RESET",
+    "Session Summary": "BRIEFING",
+    "Compact Output": "COMPACT LOG",
+    "Search Notes": "SEARCH NOTES",
+    "Session Usage": "USAGE METRICS",
+    "Read Lines": "READ SLICE",
+    "Code Map": "CODE MAP",
+    "Export Card": "EXPORT CARD",
+    "Delete Note": "DELETE NOTE",
+    "Usage Stats": "USAGE STATS",
+    "Project Notes DB": "PROJECT DB",
+    "Global Notes DB": "GLOBAL DB",
   };
-  const paths = [];
-  (d.edges || []).forEach(ed => {
-    const a = domMap[ed.src_id], b = domMap[ed.dst_id];
-    if (!a || !b) return;
-    const active = !sel || ed.src_id === sel || ed.dst_id === sel;
-    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-    const sL = wrap.scrollLeft;
-    const leftToRight = ra.left <= rb.left;
-    const x1 = (leftToRight ? ra.right : ra.left) - wr.left + sL;
-    const y1 = ra.top - wr.top + ra.height / 2;
-    const x2 = (leftToRight ? rb.left : rb.right) - wr.left + sL;
-    const y2 = rb.top - wr.top + rb.height / 2;
-    const dx = Math.max(20, Math.abs(x2 - x1) * 0.48);
-    const c1x = leftToRight ? x1 + dx : x1 - dx;
-    const c2x = leftToRight ? x2 - dx : x2 + dx;
-    const op = sel ? (active ? "0.9" : "0.06") : "0.34";
-    const sw = (sel && active) ? "2.4" : "1.5";
-    const col = relCol[ed.relation] || "#64748b";
-    paths.push(`<path d="M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}" fill="none" stroke="${col}" stroke-opacity="${op}" stroke-width="${sw}"/>`);
+  if (shortMap[raw]) return shortMap[raw];
+  if (n && n.node_type === "file") return semShort(semBaseName(raw), 18).toUpperCase();
+  if (n && n.node_type === "symbol") return semShort(raw.replace(/^L\d+\s+/, ""), 16).toUpperCase();
+  return semShort(raw, 18).toUpperCase();
+}
+function semBubbleLabel(n, max = 20) {
+  const raw = humanNodeLabel(n);
+  if (n && n.node_type === "file") return semShort(semBaseName(raw), max);
+  return semShort(raw, max);
+}
+function semFmtCompact(n) {
+  const v = Number(n || 0);
+  if (v >= 1000000) return `${(v / 1000000).toFixed(1)}M`;
+  if (v >= 10000) return `${(v / 1000).toFixed(1)}K`;
+  return fmt(v);
+}
+
+const SEM_DUST = (() => {
+  const rng = semRng(948271);
+  return Array.from({ length: 210 }, () => ({
+    x: rng() * SEM_W, y: rng() * SEM_H,
+    r: 0.45 + rng() * 1.15, a: 0.04 + rng() * 0.16,
+  }));
+})();
+
+function buildNeuralLayout(d, layer) {
+  const allNodes = d.nodes || [];
+  const allEdges = d.edges || [];
+  if (!allNodes.length) return { bubbles: [], anchors: [], edges: [], nodeById: {}, degree: {}, heroId: "", dust: SEM_DUST, pulseEdges: [] };
+
+  const degree = {};
+  allEdges.forEach(e => {
+    degree[e.src_id] = (degree[e.src_id] || 0) + 1;
+    degree[e.dst_id] = (degree[e.dst_id] || 0) + 1;
   });
-  svg.innerHTML = paths.join("");
+  const byT = t => allNodes.filter(n => n.node_type === t);
+  const weight = n => Math.max(1, Number(n.est_tokens || 0) * 0.65 + (degree[n.id] || 0) * 140);
+
+  // Select nodes relevant to the active layer while keeping rich neural density
+  let anchorCandidates = [], heroCandidate = null, primary = [], secondary = [], micros = [];
+  if (layer === "schemas") {
+    const schemas = byT("schema").sort((a, b) => (b.est_tokens || 0) - (a.est_tokens || 0));
+    heroCandidate = schemas[0] || byT("host")[0] || allNodes[0];
+    anchorCandidates = [...byT("host"), ...schemas.slice(1, 7)];
+    primary = [...schemas.slice(1, 5), ...byT("tool").slice(0, 7)];
+    secondary = [...byT("table").filter(n => n.label === "semantic_nodes" || n.label === "query_log"), ...byT("tool").slice(7, 14), ...schemas.slice(7, 13)];
+  } else if (layer === "storage") {
+    const dbs = byT("db");
+    heroCandidate = dbs[0] || byT("table")[0] || allNodes[0];
+    anchorCandidates = [...byT("host"), ...byT("table").slice(0, 6)];
+    primary = [...dbs.slice(1), ...byT("table")];
+    secondary = [...byT("topic").slice(0, 8), ...byT("kind").slice(0, 6)];
+    micros = byT("entry").slice(0, 18);
+  } else if (layer === "notes") {
+    const entries = byT("entry").sort((a, b) => (degree[b.id] || 0) - (degree[a.id] || 0));
+    heroCandidate = byT("table").find(n => n.label === "entries") || entries[0] || allNodes[0];
+    anchorCandidates = [...byT("host"), ...byT("topic").slice(0, 6)];
+    primary = [...entries.slice(0, 8), ...byT("kind").slice(0, 4)];
+    secondary = [...byT("topic"), ...byT("file").slice(0, 12)];
+    micros = entries.slice(8, 28);
+  } else if (layer === "code") {
+    const files = byT("file").sort((a, b) => (b.est_tokens || 0) - (a.est_tokens || 0));
+    heroCandidate = files[0] || byT("table").find(n => n.label === "semantic_nodes") || allNodes[0];
+    anchorCandidates = [...byT("table").filter(n => n.label === "semantic_nodes"), ...files.slice(1, 7)];
+    primary = files.slice(1, 10);
+    secondary = byT("symbol").slice(0, 20);
+    micros = [...byT("symbol").slice(20, 56), ...byT("entry").slice(0, 8)];
+  } else {
+    const topFiles = byT("file").sort((a, b) => (b.est_tokens || 0) - (a.est_tokens || 0));
+    const topSchemas = byT("schema").sort((a, b) => (b.est_tokens || 0) - (a.est_tokens || 0));
+    heroCandidate = byT("db")[0] || topFiles[0] || allNodes[0];
+    anchorCandidates = [...byT("host"), ...topSchemas.slice(0, 6)];
+    primary = [
+      ...byT("table").slice(0, 5),
+      ...topFiles.slice(0, 4),
+      ...byT("db").slice(1, 2),
+      ...byT("entry").slice(0, 3),
+    ];
+    secondary = [
+      ...byT("tool").slice(0, 8),
+      ...byT("topic").slice(0, 6),
+      ...byT("kind").slice(0, 4),
+      ...topSchemas.slice(6, 10),
+    ];
+    micros = [
+      ...topFiles.slice(4, 14),
+      ...byT("symbol").slice(0, 24),
+      ...byT("entry").slice(3, 12),
+    ];
+  }
+
+  // Deduplicate keeping hero -> anchor -> primary -> secondary -> micro precedence
+  // Also skip duplicate human-readable anchor labels (e.g. repo+global copies of same host)
+  const used = new Set();
+  const usedAnchorLbl = new Set();
+  const take = list => list.filter(n => { if (!n || used.has(n.id)) return false; used.add(n.id); return true; });
+  const heroArr = take([heroCandidate]);
+  const hero = heroArr[0] || allNodes[0];
+  used.add(hero.id);
+  const anchorsRaw = anchorCandidates.filter(n => {
+    if (!n || used.has(n.id)) return false;
+    const al = semPillLabel(n);
+    if (usedAnchorLbl.has(al)) return false;
+    usedAnchorLbl.add(al); used.add(n.id);
+    return true;
+  }).slice(0, 7);
+  const primRaw = take(primary).slice(0, 10);
+  const secRaw = take(secondary).slice(0, 16);
+  const micRaw = take(micros).slice(0, 38);
+
+  const bubbles = [];
+  const heroR = 138;
+  const heroObj = {
+    node: hero, id: hero.id, tier: "hero", x: 788, y: 292, r: heroR,
+    seed: semHash(hero.id), label: humanNodeLabel(hero), shortLabel: semBubbleLabel(hero, 22),
+    pillLabel: semPillLabel(hero), deg: degree[hero.id] || 0,
+  };
+  bubbles.push(heroObj);
+
+  const maxPW = Math.max(1, ...primRaw.map(weight));
+  const maxSW = Math.max(1, ...secRaw.map(weight));
+  // Distribute primary voids in an organic ring around the hero
+  primRaw.forEach((n, idx) => {
+    const rng = semRng(semHash(n.id));
+    const normW = Math.sqrt(weight(n) / maxPW);
+    const r = Math.round(48 + normW * 48);
+    const ang = -2.45 + (idx / Math.max(1, primRaw.length)) * (Math.PI * 2) + (rng() - 0.5) * 0.25;
+    const dist = heroR + r + 4 + rng() * 28;
+    bubbles.push({
+      node: n, id: n.id, tier: "primary",
+      x: heroObj.x + Math.cos(ang) * dist,
+      y: heroObj.y + Math.sin(ang) * dist * 0.92,
+      r, seed: semHash(n.id), label: humanNodeLabel(n), shortLabel: semBubbleLabel(n, 18),
+      pillLabel: semPillLabel(n), deg: degree[n.id] || 0,
+    });
+  });
+
+  // Pack secondary bubbles into outer crevices
+  secRaw.forEach((n, idx) => {
+    const rng = semRng(semHash(n.id));
+    const normW = Math.sqrt(weight(n) / maxSW);
+    const r = Math.round(21 + normW * 24);
+    const ang = (idx / Math.max(1, secRaw.length)) * Math.PI * 2 + 0.4 + (rng() - 0.5) * 0.35;
+    const dist = heroR + 108 + r + rng() * 58;
+    bubbles.push({
+      node: n, id: n.id, tier: "secondary",
+      x: heroObj.x + Math.cos(ang) * dist * 1.12,
+      y: heroObj.y + Math.sin(ang) * dist * 0.88,
+      r, seed: semHash(n.id), label: humanNodeLabel(n), shortLabel: semBubbleLabel(n, 15),
+      pillLabel: semPillLabel(n), deg: degree[n.id] || 0,
+    });
+  });
+
+  // Deterministic tangent circle-packing relaxation (kissing bright membranes!)
+  for (let iter = 0; iter < 72; iter++) {
+    for (let i = 1; i < bubbles.length; i++) {
+      const a = bubbles[i];
+      // Gentle gravity toward hero center
+      const gx = heroObj.x - a.x, gy = heroObj.y - a.y;
+      const gd = Math.hypot(gx, gy) || 1;
+      a.x += (gx / gd) * (a.tier === "primary" ? 1.4 : 0.95);
+      a.y += (gy / gd) * (a.tier === "primary" ? 1.15 : 0.78);
+    }
+    for (let i = 0; i < bubbles.length; i++) {
+      for (let j = i + 1; j < bubbles.length; j++) {
+        const a = bubbles[i], b = bubbles[j];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 0.01) { dx = 1; dy = 0; dist = 1; }
+        const minD = a.r + b.r - 1.5; // slight overlap fuses membranes into luminous ridges
+        if (dist < minD) {
+          const push = (minD - dist) * 0.55;
+          const nx = dx / dist, ny = dy / dist;
+          if (i === 0) {
+            b.x += nx * push * 1.65; b.y += ny * push * 1.65;
+          } else {
+            a.x -= nx * push * 0.82; a.y -= ny * push * 0.82;
+            b.x += nx * push * 0.82; b.y += ny * push * 0.82;
+          }
+        }
+      }
+    }
+    // Keep packed cluster inside the visual stage frame (right of left anchor column)
+    for (let i = 1; i < bubbles.length; i++) {
+      const b = bubbles[i];
+      const padX = 36, padY = 42;
+      if (b.x - b.r < 465) b.x += (465 - (b.x - b.r)) * 0.55;
+      if (b.x + b.r > SEM_W - padX) b.x -= (b.x + b.r - (SEM_W - padX)) * 0.55;
+      if (b.y - b.r < padY) b.y += (padY - (b.y - b.r)) * 0.65;
+      if (b.y + b.r > SEM_H - padY) b.y -= (b.y + b.r - (SEM_H - padY)) * 0.65;
+    }
+  }
+
+  // Place tiny orbiting micro nodes strictly OUTSIDE every major void interior (never covering labels)
+  const parentPool = bubbles.slice(0, Math.min(9, bubbles.length));
+  const majorCount = bubbles.length;
+  micRaw.forEach((n, idx) => {
+    const rng = semRng(semHash(n.id));
+    const p = parentPool[idx % parentPool.length];
+    const r = 6 + rng() * 8;
+    let mx = p.x, my = p.y, placed = false;
+    for (let tries = 0; tries < 20; tries++) {
+      const ang = rng() * Math.PI * 2;
+      const dist = p.r + r + 8 + rng() * 24;
+      const cx = Math.max(474, Math.min(SEM_W - 22, p.x + Math.cos(ang) * dist));
+      const cy = Math.max(22, Math.min(SEM_H - 22, p.y + Math.sin(ang) * dist));
+      let clear = true;
+      for (let k = 0; k < majorCount; k++) {
+        const mb = bubbles[k];
+        if (Math.hypot(cx - mb.x, cy - mb.y) < mb.r + r - 1) { clear = false; break; }
+      }
+      if (clear) { mx = cx; my = cy; placed = true; break; }
+    }
+    if (!placed) return;
+    bubbles.push({
+      node: n, id: n.id, tier: "micro",
+      x: mx, y: my, r, seed: semHash(n.id),
+      label: humanNodeLabel(n), shortLabel: semBubbleLabel(n, 14),
+      pillLabel: semPillLabel(n), deg: degree[n.id] || 0,
+    });
+  });
+
+  // Left & lower-left cyan pill anchors (echoing reference radial anchor arc)
+  const anchorSlots = [
+    { x: 256, y: 196 }, { x: 382, y: 168 }, { x: 286, y: 312 },
+    { x: 306, y: 432 }, { x: 320, y: 546 }, { x: 422, y: 636 },
+    { x: 562, y: 644 },
+  ];
+  const anchors = anchorsRaw.map((n, idx) => {
+    const sl = anchorSlots[idx] || { x: 300 + idx * 50, y: 632 };
+    const lbl = semPillLabel(n);
+    return {
+      node: n, id: n.id, tier: "anchor", x: sl.x, y: sl.y,
+      w: Math.max(76, Math.min(132, lbl.length * 6.5 + 18)), h: 18,
+      seed: semHash(n.id), label: lbl, fullLabel: humanNodeLabel(n), deg: degree[n.id] || 0,
+    };
+  });
+
+  const nodeById = {};
+  bubbles.forEach(b => { nodeById[b.id] = b; });
+  anchors.forEach(a => { nodeById[a.id] = a; });
+
+  // Collect real visible edges (+ faint virtual parent rays for anchors connecting via hero)
+  const edges = [];
+  const seenEdge = new Set();
+  allEdges.forEach(e => {
+    const a = nodeById[e.src_id], b = nodeById[e.dst_id];
+    if (!a || !b || a === b) return;
+    const key = `${a.id}|${b.id}|${e.relation}`;
+    if (seenEdge.has(key)) return;
+    seenEdge.add(key);
+    edges.push({ a, b, relation: e.relation, weight: Number(e.weight || 1), seed: semHash(key) });
+  });
+  // Ensure every anchor pill emits visible axonal fibers into the cluster even on sparse filtered subsets
+  anchors.forEach(a => {
+    const hasOut = edges.some(e => e.a.id === a.id || e.b.id === a.id);
+    if (!hasOut) {
+      edges.push({ a, b: heroObj, relation: "contains", weight: 1, seed: semHash(a.id + "_h"), synthetic: true });
+    }
+  });
+
+  // Sort pulses onto highest-weight / anchor edges
+  const pulseEdges = edges.filter(e => e.a.tier === "anchor" || e.b.tier === "anchor" || e.a.tier === "hero" || e.b.tier === "hero").slice(0, 22);
+  return { bubbles, anchors, edges, nodeById, degree, heroId: hero.id, dust: SEM_DUST, pulseEdges };
+}
+
+function semRoundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function semCross(ctx, x, y, sz, col) {
+  ctx.save();
+  ctx.strokeStyle = col; ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(x - sz, y - sz); ctx.lineTo(x + sz, y + sz);
+  ctx.moveTo(x + sz, y - sz); ctx.lineTo(x - sz, y + sz);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function semEvalCubic(p0, p1, p2, p3, t) {
+  const mt = 1 - t;
+  return {
+    x: mt*mt*mt*p0.x + 3*mt*mt*t*p1.x + 3*mt*t*t*p2.x + t*t*t*p3.x,
+    y: mt*mt*mt*p0.y + 3*mt*mt*t*p1.y + 3*mt*t*t*p2.y + t*t*t*p3.y,
+  };
+}
+
+function semEdgeCurve(e, heroObj, strandOffset) {
+  const x1 = e.a.x, y1 = e.a.y, x2 = e.b.x, y2 = e.b.y;
+  const dx = x2 - x1, dy = y2 - y1;
+  const dist = Math.hypot(dx, dy) || 1;
+  const nx = -dy / dist, ny = dx / dist;
+  // Bend around hero center so strands sweep organically around cellular rims instead of stabbing straight across
+  let bend = ((e.seed % 100) / 100 - 0.5) * Math.min(130, dist * 0.48);
+  if (heroObj && e.a.id !== heroObj.id && e.b.id !== heroObj.id) {
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    const hdx = mx - heroObj.x, hdy = my - heroObj.y;
+    const hd = Math.hypot(hdx, hdy);
+    if (hd < heroObj.r + 36) {
+      const sign = (hdx * nx + hdy * ny) >= 0 ? 1 : -1;
+      bend = sign * (heroObj.r + 48 - hd + 34);
+    }
+  }
+  const off = bend + strandOffset;
+  const p0 = { x: x1, y: y1 };
+  const p3 = { x: x2, y: y2 };
+  const p1 = { x: x1 + dx * 0.31 + nx * off, y: y1 + dy * 0.31 + ny * off };
+  const p2 = { x: x1 + dx * 0.69 + nx * (off * 0.92), y: y1 + dy * 0.69 + ny * (off * 0.92) };
+  return [p0, p1, p2, p3];
+}
+
+function semDrawLeftHud(ctx, d) {
+  const nc = d.node_counts || {};
+  const st = semState.stats || {};
+  const nodesLen = (d.nodes || []).length;
+  const edgesLen = (d.edges || []).length;
+  const rawFileTok = Number(d.file_tokens_total || 0);
+  const schemaTok = Number(d.schema_tokens_total || 0);
+  const hostLbl = String(st.host || "Antigravity").toUpperCase();
+
+  ctx.save();
+  // Header title (mirrors NEURAL NETWORK minimal editorial header)
+  ctx.font = '300 13px "Helvetica Neue", ui-sans-serif, system-ui, sans-serif';
+  ctx.fillStyle = "rgba(232, 242, 248, 0.88)";
+  ctx.fillText("DATA NETWORK", 34, 62);
+  ctx.font = '400 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillStyle = "rgba(155, 186, 204, 0.68)";
+  ctx.fillText(`HOST · ${hostLbl}`, 34, 78);
+
+  // Subtle top-band live numeric tags (mirrors ET - 3940 - 8192 / DS - 2893 - 0004)
+  ctx.font = '400 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillStyle = "rgba(216, 232, 242, 0.65)";
+  ctx.fillText(`ND - ${String(nodesLen).padStart(4, "0")}`, 34, 128);
+  ctx.fillText(`ED - ${String(edgesLen).padStart(4, "0")}`, 182, 128);
+  ctx.fillText(`SC - ${schemaTok} TOK`, 318, 128);
+
+  // Hairline binary telemetry box (computed deterministically from live node weights)
+  ctx.strokeStyle = "rgba(210, 228, 240, 0.38)";
+  ctx.lineWidth = 0.85;
+  ctx.strokeRect(34, 152, 84, 152);
+  const sig = semHash(`${nodesLen}:${edgesLen}:${schemaTok}:${rawFileTok}:${st.saved || 0}`);
+  ctx.font = '400 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillStyle = "rgba(230, 242, 248, 0.82)";
+  for (let row = 0; row < 6; row++) {
+    let bits = "";
+    for (let col = 0; col < 5; col++) bits += (((sig + row * 7 + col * 13) >> ((row + col) % 7)) & 1) ? "1" : "0";
+    ctx.fillText(bits, 58, 208 + row * 12.5);
+  }
+  // Tiny cyan tick badge on left wall of binary box
+  ctx.fillStyle = "#5ce1e6";
+  ctx.fillRect(30, 272, 6, 12);
+
+  // Split live percentage stack (mirrors 29% / — / 76%)
+  const topPct = st.saved > 0 ? st.pctSaved : (rawFileTok > 0 ? Math.min(99, Math.max(1, Math.round((schemaTok / rawFileTok) * 100))) : 0);
+  const botPct = st.used > 0 ? Math.round(Math.min(100, st.pctUsed)) : (nodesLen > 0 ? Math.round(((nc.symbol || 0) / Math.max(1, nodesLen)) * 100) : 0);
+  const topCap = st.saved > 0 ? "SAVED" : "SPEC %";
+  const botCap = st.used > 0 ? "USED" : "SYMS %";
+
+  ctx.textAlign = "center";
+  ctx.font = '300 20px "Helvetica Neue", ui-monospace, SFMono-Regular, monospace';
+  ctx.fillStyle = "rgba(242, 248, 252, 0.92)";
+  ctx.fillText(`${topPct}%`, 166, 224);
+  ctx.fillText(`${botPct}%`, 166, 266);
+  ctx.font = '400 7.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillStyle = "rgba(130, 175, 195, 0.65)";
+  ctx.fillText(topCap, 166, 201);
+  ctx.fillText(botCap, 166, 282);
+  ctx.strokeStyle = "rgba(232, 244, 250, 0.55)";
+  ctx.lineWidth = 0.85;
+  ctx.beginPath(); ctx.moveTo(134, 238); ctx.lineTo(198, 238); ctx.stroke();
+  ctx.textAlign = "left";
+
+  // Delicate cyan X crosshairs (signature micro-accents)
+  semCross(ctx, 84, 344, 4.5, "rgba(92, 225, 230, 0.88)");
+  semCross(ctx, 194, 488, 4.5, "rgba(92, 225, 230, 0.78)");
+  semCross(ctx, 434, 326, 4.2, "rgba(92, 225, 230, 0.68)");
+
+  // Giant hollow outlined watermark lettering (subtle depth behind lower HUD & filaments)
+  ctx.font = '200 102px "Helvetica Neue", ui-sans-serif, system-ui, sans-serif';
+  ctx.strokeStyle = "rgba(220, 236, 248, 0.095)";
+  ctx.lineWidth = 0.95;
+  ctx.strokeText("DATA", 36, 482);
+  ctx.strokeText("NETWORK", 36, 590);
+
+  // Subtle dark scrim under bottom-left telemetry block for razor-sharp contrast
+  ctx.fillStyle = "rgba(2, 5, 8, 0.56)";
+  ctx.fillRect(36, 498, 178, 100);
+
+  // Bottom-left real telemetry block
+  ctx.font = '400 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.fillStyle = "rgba(226, 240, 248, 0.86)";
+  const lines = [
+    `SPECS  - ${String(nc.schema || 0).padStart(3, "0")}  (${fmt(schemaTok)} TOK)`,
+    `FILES  - ${String(nc.file || 0).padStart(3, "0")}  (${semFmtCompact(rawFileTok)} RAW)`,
+    `SYMS   - ${String(nc.symbol || 0).padStart(3, "0")}  INDEXED`,
+    `NOTES  - ${String(nc.entry || 0).padStart(3, "0")}  SAVED`,
+    `LINKS  - ${String(edgesLen).padStart(3, "0")}  ACTIVE`,
+    `TABLES - ${String(nc.table || 0).padStart(3, "0")}  MAPPED`,
+  ];
+  lines.forEach((ln, i) => ctx.fillText(ln, 44, 514 + i * 14.2));
+  ctx.restore();
+}
+
+function semGetTransform(cw, ch) {
+  const fit = Math.min(cw / SEM_W, ch / SEM_H);
+  const ox = (cw - SEM_W * fit) / 2;
+  const oy = (ch - SEM_H * fit) / 2;
+  const v = semState.view;
+  return { scale: fit * v.k, tx: ox + v.x, ty: oy + v.y, fit };
+}
+
+function semScreenToWorld(sx, sy) {
+  const cvs = el("semNeuralCanvas");
+  if (!cvs) return { x: 0, y: 0 };
+  const r = cvs.getBoundingClientRect();
+  const tr = semGetTransform(r.width, r.height);
+  return { x: (sx - tr.tx) / tr.scale, y: (sy - tr.ty) / tr.scale };
+}
+
+function semHitTest(wx, wy) {
+  const lay = semState.layout;
+  if (!lay) return null;
+  // Priority 1: crisp cyan anchor pills
+  for (let i = lay.anchors.length - 1; i >= 0; i--) {
+    const a = lay.anchors[i];
+    if (wx >= a.x - a.w / 2 - 5 && wx <= a.x + a.w / 2 + 5 && wy >= a.y - a.h / 2 - 5 && wy <= a.y + a.h / 2 + 5) return a;
+  }
+  // Priority 2: smallest bubble first so micro/secondary bubbles remain effortless to click
+  const sorted = [...lay.bubbles].sort((a, b) => a.r - b.r);
+  for (const b of sorted) {
+    if (Math.hypot(wx - b.x, wy - b.y) <= Math.max(10, b.r + 2)) return b;
+  }
+  return null;
+}
+
+function drawNeuralMap(ts = 0) {
+  const cvs = el("semNeuralCanvas");
+  const d = semState.data;
+  if (!cvs || !d) return;
+  const rect = cvs.parentElement.getBoundingClientRect();
+  const cw = Math.max(320, rect.width);
+  const ch = Math.max(320, rect.height);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (cvs.width !== Math.round(cw * dpr) || cvs.height !== Math.round(ch * dpr)) {
+    cvs.width = Math.round(cw * dpr);
+    cvs.height = Math.round(ch * dpr);
+  }
+  const ctx = cvs.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+
+  // Pitch-black obsidian stage fill with subtle cool radial void glow
+  const bg = ctx.createRadialGradient(cw * 0.63, ch * 0.46, 30, cw * 0.56, ch * 0.5, Math.max(cw, ch) * 0.72);
+  bg.addColorStop(0, "#0b1219");
+  bg.addColorStop(0.45, "#04070a");
+  bg.addColorStop(1, "#010203");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, cw, ch);
+
+  const lay = semState.layout;
+  const emptyCta = el("semEmptyCta");
+  if (!lay || (!lay.bubbles.length && !lay.anchors.length)) {
+    if (emptyCta) emptyCta.classList.add("open");
+    const tr = semGetTransform(cw, ch);
+    ctx.save();
+    ctx.translate(tr.tx, tr.ty);
+    ctx.scale(tr.scale, tr.scale);
+    semDrawLeftHud(ctx, d);
+    // Faint empty blueprint rings (zero fake data)
+    [82, 138, 198].forEach((rr, idx) => {
+      ctx.beginPath(); ctx.arc(785, 315, rr, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(215, 232, 244, ${0.14 - idx * 0.03})`;
+      ctx.lineWidth = 0.85; ctx.setLineDash(idx === 2 ? [4, 7] : []); ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    ctx.restore();
+    return;
+  }
+  if (emptyCta) emptyCta.classList.remove("open");
+
+  const tr = semGetTransform(cw, ch);
+  ctx.save();
+  ctx.translate(tr.tx, tr.ty);
+  ctx.scale(tr.scale, tr.scale);
+
+  // 1. Subtle monochrome star-dust grain
+  for (const p of lay.dust) {
+    ctx.fillStyle = `rgba(225, 238, 248, ${p.a})`;
+    ctx.fillRect(p.x, p.y, p.r, p.r);
+  }
+
+  // 2. Editorial left column & outlined watermark behind outer filaments
+  semDrawLeftHud(ctx, d);
+
+  const focusId = semState.hoverId || semState.selectedId || "";
+  const activeNbrs = new Set();
+  if (focusId) {
+    activeNbrs.add(focusId);
+    (d.edges || []).forEach(e => {
+      if (e.src_id === focusId) activeNbrs.add(e.dst_id);
+      if (e.dst_id === focusId) activeNbrs.add(e.src_id);
+    });
+    lay.edges.forEach(e => {
+      if (e.a.id === focusId) activeNbrs.add(e.b.id);
+      if (e.b.id === focusId) activeNbrs.add(e.a.id);
+    });
+  }
+  const heroObj = lay.bubbles[0];
+
+  // 3. Soft obsidian void interiors (gives depth so back filaments fade naturally)
+  for (const b of lay.bubbles) {
+    if (b.r < 14) continue;
+    const dim = focusId && !activeNbrs.has(b.id);
+    const rg = ctx.createRadialGradient(b.x, b.y, b.r * 0.1, b.x, b.y, b.r * 1.02);
+    rg.addColorStop(0, "rgba(1, 3, 5, 0.92)");
+    rg.addColorStop(0.76, "rgba(4, 8, 12, 0.72)");
+    rg.addColorStop(1, dim ? "rgba(14, 22, 28, 0.08)" : "rgba(185, 215, 232, 0.11)");
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // 4. Delicate internal chord lattices inside major voids (like geometric sphere-webs in reference)
+  for (const b of lay.bubbles) {
+    if (b.r < 28) continue;
+    const isHot = focusId && (b.id === focusId);
+    const isDim = focusId && !activeNbrs.has(b.id);
+    const rng = semRng(b.seed + 77);
+    const chordCount = b.tier === "hero" ? 36 : (b.tier === "primary" ? 18 : 9);
+    ctx.save();
+    ctx.strokeStyle = isHot
+      ? "rgba(110, 231, 240, 0.24)"
+      : `rgba(226, 239, 248, ${isDim ? 0.025 : (b.tier === "hero" ? 0.15 : 0.11)})`;
+    ctx.lineWidth = isHot ? 0.75 : 0.5;
+    for (let i = 0; i < chordCount; i++) {
+      const a1 = rng() * Math.PI * 2;
+      const a2 = a1 + 1.15 + rng() * 3.1;
+      const x1 = b.x + Math.cos(a1) * b.r, y1 = b.y + Math.sin(a1) * b.r;
+      const x2 = b.x + Math.cos(a2) * b.r, y2 = b.y + Math.sin(a2) * b.r;
+      const pull = 0.22 + rng() * 0.42;
+      const cx = b.x + ((x1 + x2) / 2 - b.x) * pull;
+      const cy = b.y + ((y1 + y2) / 2 - b.y) * pull;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(cx, cy, x2, y2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 5. Real axonal edge fiber bundles curving organically around void rims
+  let tickIdx = 0;
+  const drawEdgePass = (onlyActive) => {
+    for (const e of lay.edges) {
+      const isAct = Boolean(focusId && (e.a.id === focusId || e.b.id === focusId));
+      if (onlyActive !== isAct) continue;
+      const isAnchor = e.a.tier === "anchor" || e.b.tier === "anchor";
+      const strands = isAct ? 7 : (isAnchor ? 6 : (e.a.tier === "hero" || e.b.tier === "hero" ? 4 : 2));
+      const baseAlpha = isAct
+        ? 0.68
+        : (focusId ? 0.032 : (isAnchor ? 0.36 : 0.16));
+
+      if (isAct) {
+        // Soft cyan outer glow along active axonal bundle
+        const [p0, p1, p2, p3] = semEdgeCurve(e, heroObj, 0);
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+        ctx.strokeStyle = "rgba(92, 225, 230, 0.24)";
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+      for (let s = 0; s < strands; s++) {
+        const spread = strands === 1 ? 0 : ((s / (strands - 1)) - 0.5) * (isAnchor ? 34 : 18);
+        const [p0, p1, p2, p3] = semEdgeCurve(e, heroObj, spread);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+        const jitterA = baseAlpha * (0.55 + ((s * 37 + e.seed) % 45) / 100);
+        ctx.strokeStyle = isAct
+          ? (s % 2 === 0 ? `rgba(110, 238, 246, ${Math.min(0.94, jitterA * 1.25)})` : `rgba(244, 250, 255, ${Math.min(0.9, jitterA)})`)
+          : `rgba(236, 245, 252, ${jitterA})`;
+        ctx.lineWidth = isAct ? 0.95 : (isAnchor ? 0.68 : 0.5);
+        ctx.stroke();
+      }
+      // Subtle numbered hop ticks (1, 2, 3...) along select radial anchor strands
+      if (!focusId && isAnchor && (e.seed % 3 === 0) && tickIdx < 6) {
+        tickIdx++;
+        const [p0, p1, p2, p3] = semEdgeCurve(e, heroObj, 0);
+        const pt = semEvalCubic(p0, p1, p2, p3, 0.34 + ((e.seed % 22) / 100));
+        ctx.fillStyle = "rgba(18, 26, 34, 0.94)";
+        ctx.strokeStyle = "rgba(218, 234, 245, 0.5)";
+        ctx.lineWidth = 0.7;
+        ctx.fillRect(pt.x - 4.5, pt.y - 5, 9, 10);
+        ctx.strokeRect(pt.x - 4.5, pt.y - 5, 9, 10);
+        ctx.fillStyle = "rgba(232, 244, 252, 0.9)";
+        ctx.font = '600 7.2px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(tickIdx), pt.x, pt.y + 0.5);
+        ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      }
+    }
+  };
+  drawEdgePass(false);
+  if (focusId) drawEdgePass(true);
+
+  // 6. Luminous multi-strand organic cellular ring wraps around every bubble void
+  for (const b of lay.bubbles) {
+    const isSel = b.id === semState.selectedId;
+    const isHov = b.id === semState.hoverId;
+    const isNbr = focusId && activeNbrs.has(b.id) && b.id !== focusId;
+    const isDim = focusId && !activeNbrs.has(b.id);
+    const rng = semRng(b.seed + 19);
+    const loops = b.tier === "hero" ? 26 : (b.tier === "primary" ? 15 : (b.tier === "secondary" ? 8 : 3));
+
+    if (b.tier === "micro") {
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fillStyle = isSel || isHov ? "rgba(98,230,238,0.85)" : `rgba(18, 26, 34, ${isDim ? 0.3 : 0.85})`;
+      ctx.fill();
+      ctx.strokeStyle = isSel || isHov ? "#6ee7f0" : `rgba(232, 244, 252, ${isDim ? 0.1 : 0.62})`;
+      ctx.lineWidth = isSel || isHov ? 1.4 : 0.7;
+      ctx.stroke();
+      continue;
+    }
+
+    // Soft bright outer halo on active/hero voids
+    if (isSel || isHov || b.tier === "hero") {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.strokeStyle = (isSel || isHov) ? "rgba(98, 230, 238, 0.34)" : "rgba(235, 245, 255, 0.11)";
+      ctx.lineWidth = (isSel || isHov) ? 6.5 : 4.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const segs = b.tier === "hero" ? 56 : 36;
+    for (let l = 0; l < loops; l++) {
+      const dr = (rng() - 0.5) * (b.tier === "hero" ? 16 : (b.tier === "primary" ? 10 : 5));
+      const ox = (rng() - 0.5) * 4.5, oy = (rng() - 0.5) * 4.5;
+      const p1 = rng() * Math.PI * 2, p2 = rng() * Math.PI * 2;
+      const j1 = (rng() * 0.032 + 0.008) * b.r;
+      const j2 = (rng() * 0.02 + 0.005) * b.r;
+      ctx.beginPath();
+      for (let i = 0; i <= segs; i++) {
+        const ang = (i / segs) * Math.PI * 2;
+        const rr = b.r + dr + Math.sin(ang * 3 + p1) * j1 + Math.cos(ang * 5 + p2) * j2;
+        const px = b.x + ox + Math.cos(ang) * rr;
+        const py = b.y + oy + Math.sin(ang) * rr;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      const baseA = isDim ? 0.055 : (l < 3 ? 0.52 : 0.14 + rng() * 0.22);
+      if (isSel || isHov) {
+        ctx.strokeStyle = l % 2 === 0 ? `rgba(110, 238, 246, ${Math.min(0.95, baseA * 1.4)})` : `rgba(255,255,255,${Math.min(0.9, baseA * 1.25)})`;
+        ctx.lineWidth = l < 3 ? 1.15 : 0.65;
+      } else if (isNbr) {
+        ctx.strokeStyle = `rgba(220, 248, 255, ${Math.min(0.85, baseA * 1.3)})`;
+        ctx.lineWidth = l < 3 ? 0.95 : 0.58;
+      } else {
+        ctx.strokeStyle = `rgba(238, 246, 252, ${baseA})`;
+        ctx.lineWidth = l < 2 ? 0.95 : 0.55;
+      }
+      ctx.stroke();
+    }
+  }
+
+  // 7. Gentle gliding pulse specks along active/primary axonal filaments
+  if (semState.pulse && lay.pulseEdges.length && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    const tSec = ts * 0.00028;
+    lay.pulseEdges.forEach((e, idx) => {
+      if (focusId && e.a.id !== focusId && e.b.id !== focusId) return;
+      const u = (tSec + idx * 0.19) % 1;
+      const [p0, p1, p2, p3] = semEdgeCurve(e, heroObj, 0);
+      const pt = semEvalCubic(p0, p1, p2, p3, u);
+      const hot = Boolean(focusId && (e.a.id === focusId || e.b.id === focusId));
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, hot ? 2.4 : 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = hot ? "rgba(110, 238, 246, 0.95)" : "rgba(240, 248, 255, 0.72)";
+      ctx.fill();
+    });
+  }
+
+  // 8. Interior void numbers, white token-weight chips & cyan pill badges
+  for (const b of lay.bubbles) {
+    if (b.tier === "micro") continue;
+    const isSel = b.id === semState.selectedId;
+    const isHov = b.id === semState.hoverId;
+    const isDim = focusId && !activeNbrs.has(b.id);
+    if (b.r >= 38) {
+      ctx.save();
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const valTxt = b.node.est_tokens > 0
+        ? semFmtCompact(b.node.est_tokens)
+        : (b.tier === "hero" ? `${(d.nodes || []).length}` : `${b.deg}`);
+      ctx.font = b.tier === "hero"
+        ? '300 22px ui-monospace, SFMono-Regular, Menlo, monospace'
+        : '300 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = isDim ? "rgba(210, 226, 238, 0.12)" : (isSel || isHov ? "#6ee7f0" : "rgba(238, 246, 252, 0.55)");
+      ctx.fillText(valTxt, b.x, b.y - (b.r >= 58 ? 8 : 0));
+      if (b.r >= 58) {
+        ctx.font = '400 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = isDim ? "rgba(195, 214, 226, 0.12)" : (isSel || isHov ? "#f8fcff" : "rgba(216, 232, 242, 0.7)");
+        ctx.fillText(b.shortLabel || semShort(b.label, b.tier === "hero" ? 22 : 17), b.x, b.y + 11);
+        if (b.tier === "hero" && b.node.est_tokens === 0) {
+          ctx.font = '400 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = isDim ? "rgba(160, 195, 215, 0.1)" : "rgba(145, 200, 220, 0.62)";
+          ctx.fillText(`${(d.edges || []).length} LINKS · ${semFmtCompact(d.file_tokens_total || 0)} RAW TOK`, b.x, b.y + 26);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Crisp cyan rim badge or ivory white numeric callout pill on hero & primary rings
+    if ((b.tier === "hero" || b.tier === "primary") && !isDim) {
+      const ang = ((b.seed % 628) / 100);
+      const px = b.x + Math.cos(ang) * (b.r + 1);
+      const py = b.y + Math.sin(ang) * (b.r + 1);
+      const isCyan = (b.seed % 2 === 0) || isSel || isHov;
+      const chipTxt = isCyan
+        ? (b.pillLabel || semShort(b.label, 16).toUpperCase())
+        : (b.node.est_tokens > 0 ? `${fmt(b.node.est_tokens)}` : `${b.deg} LNK`);
+      ctx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx.measureText(chipTxt).width + 12;
+      const th = 14.5;
+      semRoundedRect(ctx, px - tw / 2, py - th / 2, tw, th, 2);
+      ctx.fillStyle = isCyan ? (isSel || isHov ? "#93f4fa" : "#5ce1e6") : "#eef5fa";
+      ctx.fill();
+      ctx.fillStyle = "#041318";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(chipTxt, px, py + 0.5);
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+    }
+  }
+
+  // Left & lower-left cyan pill anchor badges (signature editorial callouts)
+  for (const a of lay.anchors) {
+    const isSel = a.id === semState.selectedId;
+    const isHov = a.id === semState.hoverId;
+    const isDim = focusId && !activeNbrs.has(a.id);
+    ctx.save();
+    ctx.globalAlpha = isDim ? 0.25 : 1;
+    // Tiny horizontal leader stem
+    ctx.strokeStyle = isSel || isHov ? "#96f5fb" : "rgba(180, 224, 236, 0.45)";
+    ctx.lineWidth = 0.85;
+    ctx.beginPath(); ctx.moveTo(a.x + a.w / 2, a.y); ctx.lineTo(a.x + a.w / 2 + 12, a.y); ctx.stroke();
+
+    semRoundedRect(ctx, a.x - a.w / 2, a.y - a.h / 2, a.w, a.h, 2.5);
+    ctx.fillStyle = isSel || isHov ? "#a1f6fc" : "#5ce1e6";
+    ctx.fill();
+    if (isSel || isHov) {
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.stroke();
+    }
+    ctx.fillStyle = "#031418";
+    ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(a.label, a.x, a.y + 0.5);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawSemEdges() { drawNeuralMap(performance.now()); }
+
+function startSemAnim() {
+  if (semState.animId) return;
+  const tick = (ts) => {
+    semState.animId = 0;
+    if (!semState.pulse || document.hidden) return;
+    if (el("semNeuralCanvas") && semState.data) drawNeuralMap(ts);
+    semState.animId = requestAnimationFrame(tick);
+  };
+  if (semState.pulse && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    semState.animId = requestAnimationFrame(tick);
+  }
 }
 
 function inspectSemanticNode(nid) {
@@ -1463,24 +2299,7 @@ function inspectSemanticNode(nid) {
 }
 
 function applySemHighlight() {
-  const wrap = el("semCanvas");
-  const d = semState.data;
-  if (!wrap || !d) return;
-  const sel = semState.selectedId;
-  const nbrs = new Set();
-  if (sel) {
-    (d.edges || []).forEach(e => {
-      if (e.src_id === sel) nbrs.add(e.dst_id);
-      if (e.dst_id === sel) nbrs.add(e.src_id);
-    });
-  }
-  wrap.querySelectorAll(".snode").forEach(btn => {
-    const id = btn.dataset.nid;
-    btn.classList.toggle("selected", id === sel);
-    btn.classList.toggle("neighbor", Boolean(sel && id !== sel && nbrs.has(id)));
-    btn.classList.toggle("dim", Boolean(sel && id !== sel && !nbrs.has(id)));
-  });
-  requestAnimationFrame(drawSemEdges);
+  drawNeuralMap(performance.now());
 }
 
 function renderSemantics() {
@@ -1489,64 +2308,16 @@ function renderSemantics() {
   const nc = d.node_counts || {};
   const fileCount = nc.file || 0;
   const symCount = nc.symbol || 0;
-  el("semSummary").textContent = `${(d.nodes||[]).length} nodes · ${(d.edges||[]).length} edges`;
+  el("semSummary").textContent = `${(d.nodes||[]).length} items · ${(d.edges||[]).length} links`;
   el("semStrip").innerHTML = `
     <div class="tok-stat"><div class="tok-stat-k">Tool Spec Cost</div><div class="tok-stat-v" style="color:var(--burnt)">${fmt(d.schema_tokens_total)}</div><div class="tok-stat-s">est. tok/turn across ${nc.schema || 0} tool specs</div></div>
     <div class="tok-stat"><div class="tok-stat-k">Repo Files Mapped</div><div class="tok-stat-v" style="color:var(--avail)">${fmt(fileCount)}</div><div class="tok-stat-s">~${fmt(d.file_tokens_total)} full-file tok if read raw</div></div>
     <div class="tok-stat"><div class="tok-stat-k">Code Symbols</div><div class="tok-stat-v" style="color:var(--saved)">${fmt(symCount)}</div><div class="tok-stat-s">saved inside Map Items</div></div>
     <div class="tok-stat"><div class="tok-stat-k">Data Links</div><div class="tok-stat-v" style="color:var(--kb)">${fmt((d.edges||[]).length)}</div><div class="tok-stat-s">saved inside Map Connections</div></div>`;
 
-  const byT = t => (d.nodes || []).filter(n => n.node_type === t);
-  let cols;
-  if (semState.layer === "schemas") {
-    cols = [
-      ["Hosts", byT("host")],
-      ["MCP Tool Schemas (token cost)", byT("schema").sort((a,b)=>b.est_tokens-a.est_tokens)],
-      ["Tools", byT("tool")],
-      ["Indexed Table", byT("table").filter(n => n.label === "semantic_nodes" || n.label === "query_log")],
-    ];
-  } else if (semState.layer === "storage") {
-    cols = [
-      ["Hosts", byT("host")],
-      ["SQLite Databases", byT("db")],
-      ["SQLite Tables", byT("table")],
-      ["Stored Entities", [...byT("topic").slice(0,5), ...byT("kind")]],
-    ];
-  } else if (semState.layer === "notes") {
-    cols = [
-      ["Hosts & Tables", [...byT("host"), ...byT("table").filter(n=>n.label==="entries")]],
-      ["Saved Notes", byT("entry")],
-      ["Topics & Kinds", [...byT("topic"), ...byT("kind")]],
-      ["Tracked Files", byT("file").slice(0, 10)],
-    ];
-  } else if (semState.layer === "code") {
-    cols = [
-      ["Semantic Table", byT("table").filter(n => n.label === "semantic_nodes")],
-      ["Repo Files (by raw tok)", byT("file").filter(n => n.est_tokens > 0).sort((a,b)=>b.est_tokens-a.est_tokens).slice(0, 10)],
-      ["Symbols (sample)", byT("symbol").slice(0, 12)],
-      ["Tracked by Notes", byT("entry").slice(0, 8)],
-    ];
-  } else {
-    cols = [
-      ["1 · Hosts & DBs", [...byT("host"), ...byT("db")]],
-      ["2 · Schemas & Tables", [...byT("schema").slice(0, 6), ...byT("table").slice(0, 5)]],
-      ["3 · Tools & Topics", [...byT("tool").slice(0, 6), ...byT("topic").slice(0, 5)]],
-      ["4 · Saved Data & Files", [...byT("entry").slice(0, 6), ...byT("file").filter(n=>n.est_tokens>0).sort((a,b)=>b.est_tokens-a.est_tokens).slice(0, 5)]],
-    ];
-  }
-
-  const colColor = { host: "var(--avail)", db: "#93c5fd", table: "var(--kb)", schema: "var(--burnt)", tool: "var(--avail)", topic: "var(--kb)", kind: "#fde68a", entry: "var(--saved)", file: "#fca5a5", symbol: "var(--avail)" };
-  el("semGrid").innerHTML = cols.map(([title, list]) => `
-    <div class="sem-col">
-      <div class="exp-col-lbl">${esc(title)} (${list.length})</div>
-      ${list.map(n => `<button class="snode" data-nid="${esc(n.id)}">
-        <div class="snode-t"><span><i class="dot" style="background:${colColor[n.node_type]||'var(--muted)'}"></i>${esc(humanNodeLabel(n))}</span>${n.est_tokens > 0 ? `<span class="mono" style="font-size:10.5px;color:${n.node_type==='schema'?'var(--burnt)':'var(--saved)'}">~${fmt(n.est_tokens)}</span>` : ''}</div>
-        <div class="snode-m">${esc(humanType(n.node_type))} · ${esc(humanDb(n.scope))}</div>
-      </button>`).join("") || `<div class="kpi-sub">None</div>`}
-    </div>`).join("");
-  el("semGrid").querySelectorAll(".snode").forEach(btn =>
-    btn.addEventListener("click", () => inspectSemanticNode(btn.dataset.nid))
-  );
+  semState.layout = buildNeuralLayout(d, semState.layer);
+  drawNeuralMap(performance.now());
+  startSemAnim();
 
   // Schema token burn bar chart
   const schemas = d.top_schemas || [];
@@ -1554,14 +2325,104 @@ function renderSemantics() {
   const sMax = Math.max(1, ...schemas.map(s => Number(s.est_tokens || 0)));
   el("semSchemaBars").innerHTML = schemas.map(sc => `
     <button class="hbar-btn" data-snid="${esc(sc.id)}">
-      <div class="hbar-top"><span>${esc(humanTool(sc.label.replace(/ schema$/i,'')))}</span><span class="mono" style="color:var(--burnt);">~${fmt(sc.est_tokens)} tok</span></div>
-      <div class="bar-track" style="margin-top:0;height:6px;"><div style="width:${Math.max(4, (sc.est_tokens/sMax)*100)}%;background:var(--burnt);height:100%;border-radius:999px;"></div></div>
+      <div class="hbar-top"><span>${esc(humanTool(sc.label.replace(/ schema$/i,'')))}</span><span class="mono" style="color:#62e6ee;">~${fmt(sc.est_tokens)} tok</span></div>
+      <div class="bar-track" style="margin-top:0;height:5px;background:rgba(255,255,255,0.08);"><div style="width:${Math.max(4, (sc.est_tokens/sMax)*100)}%;background:linear-gradient(90deg,#5ce1e6,#e2f4fa);height:100%;border-radius:999px;"></div></div>
     </button>`).join("") || `<div class="kpi-sub">Click Sync Graph to measure tool specs.</div>`;
   el("semSchemaBars").querySelectorAll("[data-snid]").forEach(btn =>
     btn.addEventListener("click", () => inspectSemanticNode(btn.dataset.snid))
   );
-  applySemHighlight();
 }
+
+// Canvas interactions: hover tooltip, click inspect, drag pan, wheel zoom
+(function bindSemCanvas() {
+  const stage = el("semCanvas");
+  const cvs = el("semNeuralCanvas");
+  const tt = el("semTooltip");
+  if (!stage || !cvs) return;
+
+  cvs.addEventListener("pointerdown", e => {
+    semState.dragging = true; semState.dragMoved = false;
+    semState.lastPt = { x: e.clientX, y: e.clientY };
+    stage.classList.add("dragging");
+  });
+  window.addEventListener("pointerup", () => {
+    semState.dragging = false;
+    stage.classList.remove("dragging");
+  });
+  cvs.addEventListener("pointermove", e => {
+    const r = cvs.getBoundingClientRect();
+    if (semState.dragging) {
+      const dx = e.clientX - semState.lastPt.x, dy = e.clientY - semState.lastPt.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) semState.dragMoved = true;
+      semState.view.x += dx; semState.view.y += dy;
+      semState.lastPt = { x: e.clientX, y: e.clientY };
+      if (tt) tt.classList.remove("open");
+      drawNeuralMap(performance.now());
+      return;
+    }
+    const wp = semScreenToWorld(e.clientX - r.left, e.clientY - r.top);
+    const hit = semHitTest(wp.x, wp.y);
+    const hid = hit ? hit.id : "";
+    if (hid !== semState.hoverId) {
+      semState.hoverId = hid;
+      cvs.style.cursor = hid ? "pointer" : "grab";
+      drawNeuralMap(performance.now());
+    }
+    if (hit && tt) {
+      tt.innerHTML = `<div class="sem-tt-title">${esc(hit.fullLabel || hit.label)}</div><div class="sem-tt-meta">${esc(humanType(hit.node.node_type))} · ${esc(humanDb(hit.node.scope))} · ${fmt(hit.deg || 0)} links</div>${hit.node.est_tokens > 0 ? `<div class="sem-tt-tok">~${fmt(hit.node.est_tokens)} est. tokens</div>` : ""}`;
+      tt.style.left = `${Math.min(window.innerWidth - 296, e.clientX + 16)}px`;
+      tt.style.top = `${Math.min(window.innerHeight - 104, e.clientY + 14)}px`;
+      tt.classList.add("open");
+    } else if (tt) {
+      tt.classList.remove("open");
+    }
+  });
+  cvs.addEventListener("pointerleave", () => {
+    semState.hoverId = "";
+    if (tt) tt.classList.remove("open");
+    drawNeuralMap(performance.now());
+  });
+  cvs.addEventListener("click", e => {
+    if (semState.dragMoved) return;
+    const r = cvs.getBoundingClientRect();
+    const wp = semScreenToWorld(e.clientX - r.left, e.clientY - r.top);
+    const hit = semHitTest(wp.x, wp.y);
+    if (hit) inspectSemanticNode(hit.id);
+    else { semState.selectedId = ""; drawNeuralMap(performance.now()); }
+  });
+  cvs.addEventListener("wheel", e => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    const oldK = semState.view.k;
+    const newK = Math.max(0.55, Math.min(4.2, oldK * factor));
+    const r = cvs.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const fit = Math.min(r.width / SEM_W, r.height / SEM_H);
+    const ox = (r.width - SEM_W * fit) / 2, oy = (r.height - SEM_H * fit) / 2;
+    const wx = (mx - ox - semState.view.x) / (fit * oldK);
+    const wy = (my - oy - semState.view.y) / (fit * oldK);
+    semState.view.k = newK;
+    semState.view.x = mx - ox - wx * (fit * newK);
+    semState.view.y = my - oy - wy * (fit * newK);
+    drawNeuralMap(performance.now());
+  }, { passive: false });
+
+  el("semZoomInBtn")?.addEventListener("click", () => { semState.view.k = Math.min(4.2, semState.view.k * 1.2); drawNeuralMap(performance.now()); });
+  el("semZoomOutBtn")?.addEventListener("click", () => { semState.view.k = Math.max(0.55, semState.view.k / 1.2); drawNeuralMap(performance.now()); });
+  el("semResetBtn")?.addEventListener("click", () => { semState.view = { x: 0, y: 0, k: 1 }; semState.selectedId = ""; drawNeuralMap(performance.now()); });
+  el("semPulseBtn")?.addEventListener("click", e => {
+    semState.pulse = !semState.pulse;
+    e.currentTarget.classList.toggle("active", semState.pulse);
+    if (semState.pulse) startSemAnim();
+    else { if (semState.animId) cancelAnimationFrame(semState.animId); semState.animId = 0; drawNeuralMap(performance.now()); }
+  });
+  el("semFullBtn")?.addEventListener("click", () => {
+    if (!document.fullscreenElement) stage.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
+  });
+  el("semEmptySyncBtn")?.addEventListener("click", () => loadSemantics(true));
+  document.addEventListener("fullscreenchange", () => setTimeout(() => drawNeuralMap(performance.now()), 80));
+})();
 
 async function loadSemantics(syncFirst = false) {
   if (EMBEDDED_SNAPSHOT && EMBEDDED_SNAPSHOT.semantic_graph) {
@@ -1670,6 +2531,7 @@ if (EMBEDDED_SNAPSHOT) {
   el("clearAllBtn").style.display = "none";
   el("allHostsChk").disabled = true;
   render(EMBEDDED_SNAPSHOT);
+  loadSemantics();
 } else {
   loadData();
   state.timer = setInterval(() => { if (state.live) loadData(); }, 3000);
