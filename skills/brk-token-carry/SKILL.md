@@ -24,13 +24,13 @@ Keep context small and don't re-learn the same codebase twice.
 9. Run `session_metrics(budget=200000, session_id="all")` in chat — or run `brk-token-carry ui` (or `brk-token-carry ui --export board.html`) — to open the Comfy-style node board showing **Tokens Available**, **Tokens Burnt**, and **Tokens Saved** per session.
 10. Run `get_stats()` anytime for cumulative tool and host totals.
 
-## Runtimes (all share the same core tools & state files)
-- **Python 3.10+:** `python3 -m brk_token_carry.mcp_server` *(11 tools + `brk-token-carry ui`)*
-- **Java 21+:** `java -jar runtimes/java/build/brk-token-carry.jar mcp` *(10 tools)*
-- **Go 1.22+:** `runtimes/go/bin/brk-token-carry mcp` *(10 tools)*
-- **Rust 1.78+:** `runtimes/rust/bin/brk-token-carry mcp` *(10 tools)*
-- **Node.js 18+:** `node runtimes/node/brk-token-carry.mjs mcp` *(11 tools incl. `session_metrics`)*
-- **Ruby 2.6+:** `ruby runtimes/ruby/brk_token_carry.rb mcp` *(11 tools incl. `session_metrics`)*
+## Runtimes (all share the same 11 core tools & SQLite DBs)
+- **Python 3.10+:** `python3 -m brk_token_carry.mcp_server` *(12 tools + `brk-token-carry ui`)*
+- **Java 21+:** `java -jar runtimes/java/build/brk-token-carry.jar mcp` *(11 tools)*
+- **Go 1.22+:** `runtimes/go/bin/brk-token-carry mcp` *(11 tools)*
+- **Rust 1.78+:** `runtimes/rust/bin/brk-token-carry mcp` *(11 tools)*
+- **Node.js 18+:** `node runtimes/node/brk-token-carry.mjs mcp` *(12 tools incl. `session_metrics`)*
+- **Ruby 2.6+:** `ruby runtimes/ruby/brk_token_carry.rb mcp` *(12 tools incl. `session_metrics`)*
 
 `repo_map` indexes 24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, and C/C++.
 

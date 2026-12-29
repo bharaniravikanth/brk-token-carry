@@ -105,7 +105,7 @@ Everything lives locally in two folders: `<your-repo>/.brk-token-carry/` (projec
 
 ### `<repo>/.brk-token-carry/kb.db` (and `~/.brk-token-carry/global_kb.db`)
 
-Knowledge is stored in **SQLite (WAL mode + FTS5 full-text search)** — chosen because it's **language-neutral** (Python `sqlite3`, Node `node:sqlite`, and OS `sqlite3` CLI all read/write the exact same `.db` file) and **model-neutral** (BM25 keyword search has zero embedding-model lock-in). Any older `kb.json` / `global_kb.json` is imported automatically once.
+Knowledge sits inside **SQLite (`kb.db` + `global_kb.db`, WAL mode + FTS5 search)**. I picked SQLite because Python (`sqlite3`), Node.js (`node:sqlite`), and the system `sqlite3` CLI all read the exact same `.db` file without extra drivers, and keyword BM25 search doesn't tie your notes to one model's embedding format. Any older `kb.json` / `global_kb.json` imports automatically once.
 
 Tables inside each `.db` file:
 - `meta` — `schema_version` (`3`), `total_origin_tokens_invested`, `total_carry_forward_tokens_saved`, `migrated_from_json`.
@@ -160,16 +160,16 @@ A plain warning on "95% reduction": no middleware shrinks a one-line question or
 
 ## 5. Low-level guide for each runtime
 
-All six runtimes implement the **same 10 core MCP tools** and the **same on-disk schemas**. Three of them (Python, Node.js, Ruby) also expose `session_metrics`, and Python serves the live Comfy-style `brk-token-carry ui` web dashboard (which reads sessions logged by *all six* runtimes).
+All six runtimes implement the **same 11 core MCP tools** (including `kb_confirm`) and share the **same SQLite `.db` and JSONL files**. Three of them (Python, Node.js, Ruby) also expose `session_metrics`, and Python serves the live Comfy-style `brk-token-carry ui` dashboard (which reads sessions logged by *all six* runtimes).
 
 | Runtime | Warm startup | Full MCP session* | Tools | Artifact | HTTPS worker | External deps |
 | --- | ---: | ---: | ---: | --- | --- | --- |
-| **Rust 1.78+** | 2.5 ms | 4.9 ms | 10 core | `bin/brk-token-carry` (868 KB) | `TcpStream` (HTTP) / `curl` (HTTPS) | zero crates |
-| **Go 1.22+** | 4.8 ms | 16.1 ms | 10 core | `bin/brk-token-carry` (9.6 MB) | stdlib `net/http` + TLS | zero modules |
-| **Java 21+** | 28.1 ms | 126.4 ms | 10 core | `brk-token-carry.jar` (42 KB) | stdlib `HttpClient` + TLS | zero jars |
-| **Python 3.10+** | 61.1 ms | 68.7 ms | 11 (+ UI) | editable install | stdlib `urllib` + TLS | zero pip pkgs |
-| **Node.js 18+** | 62.0 ms | 93.2 ms | 11 (+ metrics) | single `.mjs` file | stdlib `node:https` | zero npm pkgs |
-| **Ruby 2.6+** | 66.8 ms | 105.3 ms | 11 (+ metrics) | single `.rb` file | stdlib `net/http` + TLS | zero gems |
+| **Rust 1.78+** | 2.5 ms | 4.9 ms | 11 core | `bin/brk-token-carry` (868 KB) | `TcpStream` (HTTP) / `curl` (HTTPS) | zero crates |
+| **Go 1.22+** | 4.8 ms | 16.1 ms | 11 core | `bin/brk-token-carry` (9.6 MB) | stdlib `net/http` + TLS | zero modules |
+| **Java 21+** | 28.1 ms | 126.4 ms | 11 core | `brk-token-carry.jar` (42 KB) | stdlib `HttpClient` + TLS | zero jars |
+| **Python 3.10+** | 61.1 ms | 68.7 ms | 12 (+ UI) | editable install | stdlib `urllib` + TLS | zero pip pkgs |
+| **Node.js 18+** | 62.0 ms | 93.2 ms | 12 (+ metrics) | single `.mjs` file | stdlib `node:https` | zero npm pkgs |
+| **Ruby 2.6+** | 66.8 ms | 105.3 ms | 12 (+ metrics) | single `.rb` file | stdlib `net/http` + TLS | zero gems |
 
 *\*Full MCP session = spawn process → `initialize` → `tools/list` → `repo_map` on 14-file polyglot fixture → 2× `read_slice` (verifying `UNCHANGED` cache hit) → exit.*
 
@@ -211,7 +211,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 - **Files:** `runtimes/java/src/brktokencarry/`
   - `Json.java` — tiny zero-dependency RFC 8259 parser/pretty-printer (Java's stdlib doesn't ship JSON).
   - `Core.java` — `repo_map` (with dedicated Spring annotation regexes like `@RestController`, `@GetMapping`, `@Service`), `read_slice` (`MessageDigest`), `run_compact` (`ProcessBuilder` + JDK/Spring reflection frame filter), `telemetry.jsonl`.
-  - `KnowledgeStore.java` — schema v2 reader/writer for `kb.json` and `global_kb.json`.
+  - `KnowledgeStore.java` — SQLite schema v3 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm`) via system `sqlite3` CLI with hex-escaped SQL literals.
   - `LocalWorker.java` — built-in `java.net.http.HttpClient` with TLS.
   - `McpServer.java` — stdio JSON-RPC 2.0 loop.
   - `BrkTokenCarry.java` — CLI dispatcher.
@@ -250,7 +250,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 - **Files:** `runtimes/go/` (`go.mod` has zero `require` lines)
   - `cmd/brk-token-carry/main.go` — stdio MCP server + CLI flag parser.
   - `internal/core/core.go` — `repo_map`, `read_slice` (`crypto/sha256`), `run_compact` (`os/exec`), `telemetry.jsonl`.
-  - `internal/core/kb.go` — schema v2 `kb.json` and `global_kb.json`.
+  - `internal/core/kb.go` — SQLite schema v3 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm`) via system `sqlite3` CLI with hex-escaped SQL literals.
   - `internal/core/worker.go` — `net/http` + `crypto/tls` worker router.
 - **Build:**
   ```bash
@@ -286,7 +286,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   - `src/json.rs` — zero-crate RFC 8259 parser/serializer.
   - `src/sha256.rs` — 60-line pure FIPS 180-4 SHA-256.
   - `src/core.rs` — `repo_map`, `read_slice`, `run_compact`, `telemetry.jsonl`.
-  - `src/kb.rs` — schema v2 `kb.json` and `global_kb.json`.
+  - `src/kb.rs` — SQLite schema v3 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm`) via system `sqlite3` CLI with hex-escaped SQL literals.
   - `src/worker.rs` — pure `std::net::TcpStream` HTTP client for local Ollama / local servers, plus OS `curl` subprocess for `https://` APIs (because Rust's `std` doesn't bundle TLS).
   - `src/main.rs` — stdio MCP loop + CLI.
 - **Build (offline, ~5 seconds):**
@@ -315,8 +315,8 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 
 ### Node.js 18+
 
-- **File:** `runtimes/node/brk-token-carry.mjs` — single ES module, zero `npm install`, zero build step. Uses `node:fs`, `node:crypto`, `node:child_process`, `node:http`, `node:https`, and `node:readline`.
-- **Includes:** All 10 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
+- **File:** `runtimes/node/brk-token-carry.mjs` — single ES module, zero `npm install`, zero build step. Uses `node:fs`, `node:crypto`, `node:sqlite` (`DatabaseSync`), `node:child_process`, `node:http`, `node:https`, and `node:readline`.
+- **Includes:** All 11 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
 - **Direct usage:**
   ```bash
   node runtimes/node/brk-token-carry.mjs version
@@ -337,7 +337,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 ### Ruby 2.6+
 
 - **File:** `runtimes/ruby/brk_token_carry.rb` — single file, zero gems, written specifically to stay compatible with stock macOS Ruby 2.6 (`require "json"`, `"digest"`, `"net/http"`, `"open3"`, `"pathname"`, `"time"`).
-- **Includes:** All 10 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
+- **Includes:** All 11 core tools **plus `session_metrics`**, SQLite (`sqlite3` CLI), and full 24+ extension `repo_map`.
 - **Direct usage:**
   ```bash
   ruby runtimes/ruby/brk_token_carry.rb version
@@ -478,7 +478,8 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 
 | MCP tool | Arguments (defaults) | CLI equivalent |
 | --- | --- | --- |
-| `kb_brief` | `root="."`, `scope="both"`, `max_chars=1800` | `brk-token-carry kb brief [--root .] [--scope both]` |
+| `kb_brief` | `root="."`, `scope="both"`, `max_chars=1800`, `require_confirm=true` | `brk-token-carry kb brief [--root .] [--scope both] [--skip-confirm]` |
+| `kb_confirm` | `keep`*, `scope="repo"`, `root="."` | `brk-token-carry kb confirm --keep \| --clean [--scope repo\|global\|both]` |
 | `kb_save` | `key`*, `summary`*, `topic="general"`, `kind="fact"`, `scope="repo"`, `source_files=[]`, `tokens_burnt=0`, `root="."` | `brk-token-carry kb save <key> "<sum>" [--scope repo\|global] [--files a,b]` |
 | `kb_recall` | `query=""`, `topic=""`, `kind=""`, `scope="both"`, `max_items=12`, `root="."` | `brk-token-carry kb recall [query] [--topic T] [--kind K]` |
 | `kb_export` | `root="."`, `scope="both"`, `max_chars=2400` | `brk-token-carry kb export [--scope both]` |
@@ -498,7 +499,7 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, `ui_budget.json`, and `logs/` |
+| `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.db`, `slice_cache.json`, `telemetry.jsonl`, `ui_budget.json`, and `logs/` |
 | `BRK_TOKEN_CARRY_HOST` | `cli` *(or `<rt>-cli`)* | Host tag written into telemetry |
 | `BRK_TOKEN_CARRY_SESSION` | `<host>-<YYYYMMDD>` | Optional explicit session ID to group calls in the Token Board UI |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |
@@ -520,7 +521,7 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 - **Homebrew `node` crashes with `libllhttp` mismatch after installing `rust`:** Run `brew upgrade node` so Node relinks against the new `llhttp`.
 - **Rust HTTPS fails:** Make sure `curl` is on `PATH` (only needed for `https://` fallback APIs; local Ollama doesn't need it).
 - **`UNCHANGED` when you actually want the code again:** Pass `force=true` (MCP) or `--force` (CLI).
-- **Reset local state:** Delete `~/.brk-token-carry/telemetry.jsonl`, `slice_cache.json`, or `global_kb.json`.
+- **Reset local state:** Delete `~/.brk-token-carry/telemetry.jsonl`, `slice_cache.json`, or `global_kb.db` (or run `brk-token-carry kb clean --scope both`).
 - **Privacy:** Everything stays on your machine. No phone-home analytics, no background uploads. Cloud APIs are only called if you explicitly configure keys and hit a `local_worker` fallback route.
 
 ## License

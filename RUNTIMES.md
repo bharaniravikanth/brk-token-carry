@@ -1,8 +1,10 @@
 # Installing and configuring Python, Java 21, Go, Rust, Node.js, and Ruby
 
-All six runtimes in this repo expose the exact same 10 core MCP tools over stdio JSON-RPC 2.0 and share the exact same files: `.brk-token-carry/kb.json`, `~/.brk-token-carry/global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, and `logs/`. Python, Node.js, and Ruby also expose `session_metrics`, and Python serves the live Comfy-style `brk-token-carry ui` dashboard (which reads sessions from all six runtimes).
+All six runtimes expose the same **11 core MCP tools** (including `kb_confirm`) over stdio JSON-RPC 2.0 and share the same local files: `.brk-token-carry/kb.db`, `~/.brk-token-carry/global_kb.db`, `slice_cache.json`, `telemetry.jsonl`, and `logs/`. Python, Node.js, and Ruby also expose `session_metrics`, and Python serves the live Comfy-style `brk-token-carry ui` dashboard (which reads sessions from all six runtimes).
 
-You can pick one runtime for everything, or mix them across editors — they won't step on each other.
+You can pick one runtime for everything, or mix them across editors — they read and write the exact same SQLite databases and logs.
+
+*(How SQLite stays zero-dependency: Python uses built-in `sqlite3`, Node.js uses built-in `node:sqlite`, and Java/Go/Rust/Ruby shell out to the system `sqlite3` binary with hex-encoded SQL strings so quotes and Unicode never break.)*
 
 ## 1. Which one should you pick?
 
@@ -15,7 +17,7 @@ You can pick one runtime for everything, or mix them across editors — they won
 | **Node.js 18+** | `runtimes/node/brk-token-carry.mjs` | ~62 ms | none | built-in `node:https` | Zero-build single file for JS/TS teams (includes `session_metrics`) |
 | **Ruby 2.6+** | `runtimes/ruby/brk_token_carry.rb` | ~67 ms | none | built-in `net/http` | Zero-gem single file; works on stock macOS Ruby (includes `session_metrics`) |
 
-`repo_map` covers 24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, and C/C++. (If you want a **C#, PHP, or Swift** MCP runtime later, implement the same 10-tool stdio JSON-RPC contract against `~/.brk-token-carry/` — everything stays compatible.)
+`repo_map` covers 24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, and C/C++. (If you want a **C#, PHP, or Swift** MCP runtime later, implement the same 11-tool stdio JSON-RPC contract against `~/.brk-token-carry/` — everything stays compatible.)
 
 Why Rust calls `curl` for HTTPS: Rust's standard library does not ship TLS, and I wanted zero crates.io downloads so `./runtimes/rust/build.sh` works offline. Local Ollama and local OpenAI-compatible servers use plain `TcpStream` with no external tools. Only remote `https://` API calls invoke `curl` (already installed on macOS, Linux, and Windows 10/11).
 
@@ -116,7 +118,7 @@ The script runs `cargo build --release` when `cargo` is available, or falls back
 
 ## 4. Wire up your AI tools automatically
 
-The Python CLI handles generating configs for all four runtimes:
+The Python CLI handles generating configs for all six runtimes:
 
 ```bash
 # Preview first

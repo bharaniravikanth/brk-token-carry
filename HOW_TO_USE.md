@@ -58,7 +58,7 @@ Existing files are skipped unless you pass `--overwrite`.
 
 ## 5. Carry knowledge across sessions
 
-You get two **SQLite (WAL + FTS5)** databases — language-neutral and model-neutral:
+Your notes live in two **SQLite (`WAL + FTS5`)** files so every editor and runtime shares them without stepping on each other, and keyword search works the same with any model:
 - **`repo`** (`.brk-token-carry/kb.db`) — facts about the current codebase.
 - **`global`** (`~/.brk-token-carry/global_kb.db`) — habits and standards carried into every repo and editor.
 
@@ -166,7 +166,7 @@ When a thread gets bloated, fill out the short `HANDOFF.md` and start a fresh ch
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.json`, `telemetry.jsonl`, `slice_cache.json`, and `logs/` |
+| `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.db`, `telemetry.jsonl`, `slice_cache.json`, and `logs/` |
 | `BRK_TOKEN_CARRY_HOST` | `cli` | Host label logged in telemetry |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |
 | `BRK_TOKEN_CARRY_OLLAMA_MODEL` | `qwen2.5:7b` | Ollama model name |
