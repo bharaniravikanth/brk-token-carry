@@ -619,6 +619,30 @@ HTML_TEMPLATE = r"""<!doctype html>
     padding: 7px 10px; border-radius: 9px; background: var(--card-2); border: 1px solid var(--border);
     font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-bottom: 6px;
   }
+  button.danger-btn {
+    background: rgba(252, 165, 165, 0.12); border-color: rgba(252, 165, 165, 0.5); color: var(--danger); font-weight: 600;
+  }
+  button.danger-btn:hover { background: rgba(252, 165, 165, 0.22); border-color: var(--danger); }
+  .modal-backdrop {
+    display: none; position: fixed; inset: 0; background: rgba(6, 8, 13, 0.72);
+    z-index: 120; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: min(460px, 100%); background: #191d27; border: 1px solid rgba(252, 165, 165, 0.55);
+    border-radius: 16px; padding: 20px 22px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  }
+  .modal-title { font-size: 16px; font-weight: 700; color: var(--danger); margin-bottom: 8px; }
+  .modal-text { font-size: 13px; color: #cbd5e1; line-height: 1.5; margin-bottom: 12px; }
+  .modal-list { margin: 0 0 14px 18px; padding: 0; font-size: 12.2px; color: var(--muted); line-height: 1.6; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  .toast {
+    display: none; position: fixed; bottom: 20px; right: 20px; z-index: 130;
+    background: #1d2633; border: 1px solid var(--saved); color: var(--saved);
+    border-radius: 11px; padding: 10px 14px; font-size: 12.5px; font-weight: 600;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  .toast.open { display: block; }
   .footer { font-size: 11.5px; color: var(--muted); text-align: center; margin-top: 14px; }
 </style>
 </head>
@@ -641,6 +665,7 @@ HTML_TEMPLATE = r"""<!doctype html>
       </label>
       <button id="liveBtn" class="active">Live 3s</button>
       <button id="refreshBtn">Refresh</button>
+      <button id="clearAllBtn" class="danger-btn">Clear All Data</button>
     </div>
   </div>
 
@@ -799,6 +824,26 @@ HTML_TEMPLATE = r"""<!doctype html>
   </aside>
 
   <div class="footer" id="footerNote"></div>
+
+  <div class="modal-backdrop" id="clearModal" role="alertdialog" aria-modal="true" aria-labelledby="clearModalTitle">
+    <div class="modal-card">
+      <div class="modal-title" id="clearModalTitle">Clear all saved data and cache?</div>
+      <div class="modal-text">This permanently wipes your local saved state for this project. Your saved window budget preference (<code>ui_budget.json</code>) is kept.</div>
+      <ul class="modal-list">
+        <li>Repo SQLite DB (<code>kb.db</code>): <code>entries</code>, <code>query_log</code>, <code>semantic_nodes</code>, <code>semantic_edges</code></li>
+        <li>Local slice cache (<code>slice_cache.json</code>), <code>telemetry.jsonl</code>, and archived <code>logs/*.log</code></li>
+        <li>Global SQLite DB (<code>global_kb.db</code>) if checked below</li>
+      </ul>
+      <label class="chk" style="color:#e2e8f0;">
+        <input type="checkbox" id="clearGlobalChk" checked /> Also clear global notes (<code>global_kb.db</code>)
+      </label>
+      <div class="modal-actions">
+        <button id="clearCancelBtn">Cancel</button>
+        <button id="clearConfirmBtn" class="danger-btn">Yes, Clear All</button>
+      </div>
+    </div>
+  </div>
+  <div class="toast" id="toastMsg"></div>
 
 <script>
 const EMBEDDED_SNAPSHOT = __EMBEDDED_SNAPSHOT__;
@@ -1501,12 +1546,41 @@ el("semTabs").querySelectorAll(".chip").forEach(btn => btn.addEventListener("cli
   el("semTabs").querySelectorAll(".chip").forEach(c => c.classList.toggle("selected", c === btn));
   renderSemantics();
 }));
-window.addEventListener("keydown", e => { if (e.key === "Escape") { semState.selectedId = ""; applySemHighlight(); closeDrawer(); } });
+function showToast(msg) {
+  const t = el("toastMsg");
+  t.textContent = msg;
+  t.classList.add("open");
+  setTimeout(() => t.classList.remove("open"), 3600);
+}
+function openClearModal() { if (!EMBEDDED_SNAPSHOT) el("clearModal").classList.add("open"); }
+function closeClearModal() { el("clearModal").classList.remove("open"); }
+el("clearAllBtn").addEventListener("click", openClearModal);
+el("clearCancelBtn").addEventListener("click", closeClearModal);
+el("clearModal").addEventListener("click", e => { if (e.target === el("clearModal")) closeClearModal(); });
+el("clearConfirmBtn").addEventListener("click", async () => {
+  const includeGlobal = el("clearGlobalChk").checked;
+  const resp = await fetch("/api/clear", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, include_global: includeGlobal })
+  });
+  const res = await resp.json();
+  closeClearModal();
+  closeDrawer();
+  semState.selectedId = "";
+  expState.scope = "both"; expState.kind = ""; expState.topic = ""; expState.status = ""; expState.tool = ""; expState.search = "";
+  el("expSearch").value = "";
+  state.session = "all";
+  showToast(`Cleared ${fmt(res.deleted_db_rows)} DB row(s) and ${fmt(res.cleared_file_count)} cache file(s).`);
+  loadData();
+});
+window.addEventListener("keydown", e => { if (e.key === "Escape") { closeClearModal(); semState.selectedId = ""; applySemHighlight(); closeDrawer(); } });
 window.addEventListener("resize", () => { drawExpWires(); drawSemEdges(); });
 
 if (EMBEDDED_SNAPSHOT) {
   el("liveBtn").style.display = "none";
   el("saveBudgetBtn").style.display = "none";
+  el("clearAllBtn").style.display = "none";
   el("allHostsChk").disabled = true;
   render(EMBEDDED_SNAPSHOT);
 } else {
@@ -1522,6 +1596,39 @@ if (EMBEDDED_SNAPSHOT) {
 def render_html(embedded_snapshot: dict | None = None) -> str:
     payload = json.dumps(embedded_snapshot) if embedded_snapshot is not None else "null"
     return HTML_TEMPLATE.replace("__EMBEDDED_SNAPSHOT__", payload)
+
+
+def clear_all_data(root: str | Path = ".", include_global: bool = True) -> dict:
+    """Wipe SQLite databases (entries, query_log, semantic_nodes, semantic_edges) plus local cache/logs/telemetry."""
+    scope = "both" if include_global else "repo"
+    cleaned = knowledge_store.kb_clean(scope=scope, root=root)
+    cleared_files: list[str] = []
+
+    for fname in ("slice_cache.json", telemetry.TELEMETRY_FILE.name):
+        fp = telemetry.STATE_DIR / fname
+        if fp.exists():
+            try:
+                fp.unlink()
+                cleared_files.append(fname)
+            except OSError:
+                pass
+
+    logs_dir = telemetry.STATE_DIR / "logs"
+    if logs_dir.is_dir():
+        for lf in logs_dir.glob("*.log"):
+            try:
+                lf.unlink()
+                cleared_files.append(f"logs/{lf.name}")
+            except OSError:
+                pass
+
+    return {
+        "scope": scope,
+        "deleted_db_rows": int(cleaned.get("deleted", 0)),
+        "db_paths": cleaned.get("db_paths", []),
+        "cleared_files": cleared_files,
+        "cleared_file_count": len(cleared_files),
+    }
 
 
 def export_html(
@@ -1607,6 +1714,20 @@ def serve(
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/api/clear":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                    if not body.get("confirm"):
+                        self._send(400, json.dumps({"error": "confirm=true required"}).encode("utf-8"), "application/json")
+                        return
+                    include_global = bool(body.get("include_global", True))
+                    res = clear_all_data(root=repo_root, include_global=include_global)
+                    self._send(200, json.dumps(res).encode("utf-8"), "application/json")
+                except (ValueError, json.JSONDecodeError) as e:
+                    self._send(400, json.dumps({"error": str(e)}).encode("utf-8"), "application/json")
+                return
             if parsed.path == "/api/kb/graph/sync":
                 knowledge_store.sync_semantics(root=repo_root, scope="both")
                 g = knowledge_store.get_semantic_graph(root=repo_root, scope="both")

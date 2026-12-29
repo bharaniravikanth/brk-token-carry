@@ -439,6 +439,38 @@ class TestBrkTokenCarry(unittest.TestCase):
             snap_sess = dashboard.build_snapshot(root=self.tmp_path, session_id="copilot-pick")
             self.assertEqual((snap_sess["budget"], snap_sess["budget_source"]), (128_000, "copilot"))
 
+    def test_clear_all_data_wipes_dbs_cache_logs_and_telemetry(self) -> None:
+        from brk_token_carry import dashboard, knowledge_store, slice_cache, telemetry
+        f = self.tmp_path / "code.py"
+        f.write_text("x = 1\n", encoding="utf-8")
+        knowledge_store.kb_save("repo-note", "Repo note.", root=self.tmp_path, scope="repo", host="gemini")
+        knowledge_store.kb_save("global-note", "Global note.", root=self.tmp_path, scope="global", host="gemini")
+        knowledge_store.log_exchange("get_stats", "{}", "ok", root=self.tmp_path, scope="repo", host="gemini")
+        knowledge_store.sync_semantics(root=self.tmp_path, scope="both", host="gemini")
+        slice_cache.read_slice(f, 1, 1, host="gemini")
+        log_dir = telemetry.STATE_DIR / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        (log_dir / "cmd_1.log").write_text("noise\n", encoding="utf-8")
+        dashboard.save_budget(500_000)
+
+        # Repo-only clear preserves global_kb.db and ui_budget.json
+        r1 = dashboard.clear_all_data(root=self.tmp_path, include_global=False)
+        self.assertGreater(r1["deleted_db_rows"], 0)
+        self.assertGreaterEqual(r1["cleared_file_count"], 3)
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="repo")["entries"]), 0)
+        self.assertEqual(len(knowledge_store.get_query_log(self.tmp_path, scope="repo")), 0)
+        self.assertEqual(len(knowledge_store.get_semantic_graph(self.tmp_path, scope="repo")["nodes"]), 0)
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="global")["entries"]), 1)
+        self.assertFalse(telemetry.TELEMETRY_FILE.exists())
+        self.assertFalse(slice_cache.CACHE_FILE.exists())
+        self.assertFalse((log_dir / "cmd_1.log").exists())
+        self.assertEqual(dashboard.load_budget()["default"], 500_000)
+
+        # Include global wipes global_kb.db too
+        r2 = dashboard.clear_all_data(root=self.tmp_path, include_global=True)
+        self.assertGreater(r2["deleted_db_rows"], 0)
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="global")["entries"]), 0)
+
     def test_semantic_graph_schemas_files_and_clean(self) -> None:
         from brk_token_carry import knowledge_store
         src = self.tmp_path / "orders.py"
