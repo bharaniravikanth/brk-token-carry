@@ -833,11 +833,12 @@ Four connected nodes sit on a charcoal dotted canvas:
 - **03 · Tokens Saved** — estimated tokens avoided versus raw input size.
 - **04 · Persistent KB** — repo + global note counts, total `query_log` rows logged, and `[FRESH]` / `[STALE]` health.
 
-Below the nodes you get **Savings by Tool** bars, **Hosts & Runtimes** pills, and the **Session Activity** table. Click any session chip (or use the dropdown) to inspect one session. If your log is still empty, hit **Preview** to look at sample layout data (tagged `PREVIEW DATA`; nothing is written to disk).
+Below the nodes you get **Savings by Tool** bars, **Hosts & Runtimes** pills, the **Session Activity** table, and an interactive **SQLite Data Explorer** (also reachable by clicking the **04 · Persistent KB** card). Click any database (`kb.db` / `global_kb.db`), SQLite table (`entries`, `query_log`, `session_confirmations`, `meta`), health/kind/tool bar, topic chip, or row to filter and open the slide-over **Detail Inspector Drawer** with full text, copy buttons, tracked SHA-256 file status, and raw JSON.
 
 Local HTTP endpoints served by `brk-token-carry ui`:
 - `GET /` — the dashboard HTML.
 - `GET /api/dashboard?session=<id|all>&budget=<int>` — live JSON snapshot.
+- `GET /api/kb/explorer?scope=<repo|global|both>&limit=<int>` — read-only SQLite explorer snapshot for all tables.
 - `POST /api/budget` with `{"budget": 200000}` — saves the default budget to `~/.brk-token-carry/ui_budget.json`.
 
 Inside chat (Python, Node.js, or Ruby MCP), call `session_metrics(budget=200000, session_id="all")` to get the same Available / Burnt / Saved summary without leaving your editor.

@@ -439,6 +439,31 @@ class TestBrkTokenCarry(unittest.TestCase):
             snap_sess = dashboard.build_snapshot(root=self.tmp_path, session_id="copilot-pick")
             self.assertEqual((snap_sess["budget"], snap_sess["budget_source"]), (128_000, "copilot"))
 
+    def test_db_explorer_snapshot_and_html_embed(self) -> None:
+        from brk_token_carry import dashboard, knowledge_store
+        src = self.tmp_path / "svc.py"
+        src.write_text("def run(): return 1\n", encoding="utf-8")
+        knowledge_store.kb_save("svc-arch", "run() returns status code 1.", topic="arch", kind="arch", source_files=[str(src)], tokens_burnt=4000, root=self.tmp_path, scope="repo")
+        knowledge_store.kb_save("global-tip", "Keep logs structured.", topic="standards", kind="fact", tokens_burnt=2000, root=self.tmp_path, scope="global")
+        knowledge_store.log_exchange("repo_map", '{"root":"."}', "svc.py (1L)", root=self.tmp_path, scope="repo", host="antigravity")
+        src.write_text("def run(): return 2\n", encoding="utf-8")
+
+        exp = knowledge_store.get_db_explorer(root=self.tmp_path, scope="both", log_limit=20)
+        self.assertEqual(exp["totals"]["entries"], 2)
+        self.assertEqual(exp["totals"]["fresh"], 1)
+        self.assertEqual(exp["totals"]["stale"], 1)
+        self.assertEqual(exp["totals"]["query_log"], 1)
+        self.assertEqual(exp["by_kind"], {"arch": 1, "fact": 1})
+        stale_entry = next(e for e in exp["entries"] if e["key"] == "svc-arch")
+        self.assertEqual(stale_entry["status"], "STALE")
+        self.assertEqual(stale_entry["file_status"][0]["status"], "STALE")
+
+        out = dashboard.export_html(self.tmp_path / "explorer.html", root=self.tmp_path)
+        html = out.read_text(encoding="utf-8")
+        self.assertIn("SQLite Data Explorer", html)
+        self.assertIn("svc-arch", html)
+        self.assertIn("global-tip", html)
+
     def test_dashboard_sessions_budget_and_html_export(self) -> None:
         from brk_token_carry import dashboard, knowledge_store, telemetry
         telemetry.record("repo_map", 48000, 1200, host="claude", session_id="claude-a", note="spring-orders")

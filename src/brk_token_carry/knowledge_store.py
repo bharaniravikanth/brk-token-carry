@@ -489,6 +489,138 @@ def get_query_log(root: str | Path = ".", scope: str = "repo", limit: int = 25) 
         conn.close()
 
 
+def get_db_explorer(root: str | Path = ".", scope: str = "both", log_limit: int = 100) -> dict:
+    """Read-only snapshot of everything persisted in SQLite (`kb.db` and `global_kb.db`) for the Comfy UI explorer."""
+    base = Path(root).expanduser().resolve()
+    norm = scope if scope in VALID_SCOPES else "both"
+    scopes = ("repo", "global") if norm == "both" else (norm,)
+    lim = max(1, min(500, int(log_limit)))
+
+    databases: list[dict] = []
+    entries_out: list[dict] = []
+    logs_out: list[dict] = []
+    confirmations_out: list[dict] = []
+    meta_out: list[dict] = []
+    by_kind: dict[str, int] = {}
+    by_topic: dict[str, int] = {}
+    by_log_tool: dict[str, int] = {}
+
+    for sc in scopes:
+        dp = _db_path(base, sc)
+        exists = dp.exists() or _legacy_json_path(base, sc).exists()
+        info: dict = {
+            "scope": sc,
+            "label": "global_kb.db" if sc == "global" else "kb.db",
+            "db_path": str(dp),
+            "exists": exists,
+            "size_bytes": dp.stat().st_size if dp.exists() else 0,
+            "schema_version": str(SCHEMA_VERSION),
+            "updated_at": "",
+            "total_origin_tokens": 0,
+            "total_saved_tokens": 0,
+            "counts": {"entries": 0, "query_log": 0, "confirmations": 0, "meta": 0, "fresh": 0, "stale": 0},
+        }
+        if not exists:
+            databases.append(info)
+            continue
+
+        conn, _ = _open_store(base, sc)
+        try:
+            meta_rows = conn.execute("SELECT k, v FROM meta ORDER BY k ASC").fetchall()
+            info["counts"]["meta"] = len(meta_rows)
+            for mr in meta_rows:
+                k, v = str(mr["k"]), str(mr["v"])
+                meta_out.append({"scope": sc, "key": k, "value": v})
+                if k == "schema_version":
+                    info["schema_version"] = v
+                elif k == "updated_at":
+                    info["updated_at"] = v
+                elif k == "total_origin_tokens_invested":
+                    info["total_origin_tokens"] = int(v) if v.isdigit() else 0
+                elif k == "total_carry_forward_tokens_saved":
+                    info["total_saved_tokens"] = int(v) if v.isdigit() else 0
+
+            e_rows = conn.execute("SELECT * FROM entries ORDER BY hits DESC, updated_at DESC").fetchall()
+            for r in e_rows:
+                e = _row_to_entry(r)
+                st, stale_files = _entry_status(base, e)
+                file_status = []
+                for fp, old_h in (e.get("file_hashes") or {}).items():
+                    cur_h = _file_hash(base, fp)
+                    file_status.append({
+                        "path": fp,
+                        "saved_hash": old_h,
+                        "current_hash": cur_h or "MISSING",
+                        "status": "FRESH" if cur_h == old_h else "STALE",
+                    })
+                e["scope"] = sc
+                e["status"] = st
+                e["stale_files"] = stale_files
+                e["file_status"] = file_status
+                entries_out.append(e)
+                info["counts"]["entries"] += 1
+                if st == "STALE":
+                    info["counts"]["stale"] += 1
+                else:
+                    info["counts"]["fresh"] += 1
+                by_kind[e["kind"]] = by_kind.get(e["kind"], 0) + 1
+                by_topic[e["topic"]] = by_topic.get(e["topic"], 0) + 1
+
+            q_cnt = int(conn.execute("SELECT COUNT(*) FROM query_log").fetchone()[0])
+            info["counts"]["query_log"] = q_cnt
+            q_rows = conn.execute(
+                "SELECT id, ts, session_id, host, tool, query_text, result_text, raw_est_tokens, sent_est_tokens "
+                "FROM query_log ORDER BY id DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
+            for qr in q_rows:
+                qd = dict(qr)
+                qd["scope"] = sc
+                logs_out.append(qd)
+                tool_name = str(qd.get("tool") or "unknown")
+                by_log_tool[tool_name] = by_log_tool.get(tool_name, 0) + 1
+
+            c_rows = conn.execute(
+                "SELECT session_id, scope, decision, decided_at FROM session_confirmations ORDER BY decided_at DESC"
+            ).fetchall()
+            info["counts"]["confirmations"] = len(c_rows)
+            for cr in c_rows:
+                confirmations_out.append({
+                    "db_scope": sc,
+                    "session_id": str(cr["session_id"]),
+                    "scope": str(cr["scope"]),
+                    "decision": str(cr["decision"]),
+                    "decided_at": str(cr["decided_at"]),
+                })
+        finally:
+            conn.close()
+        databases.append(info)
+
+    logs_out.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+    logs_out = logs_out[:lim]
+
+    return {
+        "project": base.name,
+        "scope": norm,
+        "databases": databases,
+        "totals": {
+            "entries": len(entries_out),
+            "fresh": sum(d["counts"]["fresh"] for d in databases),
+            "stale": sum(d["counts"]["stale"] for d in databases),
+            "query_log": sum(d["counts"]["query_log"] for d in databases),
+            "confirmations": len(confirmations_out),
+            "meta": len(meta_out),
+        },
+        "by_kind": by_kind,
+        "by_topic": by_topic,
+        "by_log_tool": by_log_tool,
+        "entries": entries_out,
+        "query_log": logs_out,
+        "confirmations": confirmations_out,
+        "meta": meta_out,
+    }
+
+
 def kb_save(
     key: str,
     summary: str,
