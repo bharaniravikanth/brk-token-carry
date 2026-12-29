@@ -1,7 +1,9 @@
-"""Model-agnostic cheap worker routing:
-1. Local Ollama (0 cloud tokens — Qwen, Llama, Gemma, Inkling, Mistral, etc.)
-2. Any OpenAI-compatible server (LM Studio, llama.cpp, vLLM, OpenRouter, Groq, OpenAI, DeepSeek)
-3. Gemini Interactions API (`gemini-helium` / `gemini-3.5-flash-lite`)
+"""Model-agnostic cheap worker routing across ALL major AI providers:
+1. Local Ollama (0 cloud tokens — Qwen, Llama, Gemma, Inkling, Mistral, DeepSeek, etc.)
+2. Any OpenAI-compatible server (LM Studio, llama.cpp, vLLM, OpenRouter, Groq, OpenAI,
+   DeepSeek, Azure AI Foundry — note: GitHub Models API was retired July 30, 2026)
+3. Anthropic Messages API (`claude-haiku-5-5` via `ANTHROPIC_API_KEY`)
+4. Gemini Interactions API (`gemini-helium` via `GEMINI_API_KEY`)
 """
 
 from __future__ import annotations
@@ -14,15 +16,18 @@ from pathlib import Path
 
 from . import telemetry
 
+VALID_BACKENDS = ("auto", "ollama", "openai_compat", "anthropic", "gemini")
+
 DEFAULT_OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 DEFAULT_OLLAMA_MODEL = os.environ.get("TOKEN_SHIELD_OLLAMA_MODEL", "qwen2.5:7b")
 DEFAULT_OPENAI_URL = os.environ.get("TOKEN_SHIELD_OPENAI_URL", "")
 DEFAULT_OPENAI_MODEL = os.environ.get("TOKEN_SHIELD_OPENAI_MODEL", "")
+DEFAULT_ANTHROPIC_MODEL = os.environ.get("TOKEN_SHIELD_ANTHROPIC_MODEL", "claude-haiku-5-5")
 DEFAULT_GEMINI_MODEL = os.environ.get("TOKEN_SHIELD_GEMINI_MODEL", "gemini-helium")
 
 
 def _call_ollama(prompt: str, model: str, timeout: int = 90) -> str:
-    url = f"{DEFAULT_OLLAMA_URL.rstrip('/')}/api/generate"
+    url = f"{os.environ.get('OLLAMA_HOST', DEFAULT_OLLAMA_URL).rstrip('/')}/api/generate"
     body = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -49,6 +54,32 @@ def _call_openai_compat(prompt: str, base_url: str, model: str, api_key: str = "
         data = json.loads(resp.read().decode("utf-8"))
     choices = data.get("choices") or []
     return str(choices[0]["message"]["content"]).strip() if choices else ""
+
+
+def _call_anthropic(prompt: str, model: str, timeout: int = 60) -> str:
+    api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("ANTHROPIC_API_KEY is not set.")
+    url = "https://api.anthropic.com/v1/messages"
+    body = json.dumps({
+        "model": model,
+        "max_tokens": 1024,
+        "messages": [{"role": "user", "content": prompt}],
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    texts = [blk.get("text", "") for blk in data.get("content", []) if blk.get("type") == "text"]
+    return "\n".join(texts).strip()
 
 
 def _call_gemini(prompt: str, model: str, timeout: int = 60) -> str:
@@ -86,7 +117,8 @@ def run_local_worker(
 ) -> dict:
     """Offload cheap grunt work off frontier cloud tokens across ANY model backend.
 
-    backend: 'auto' (ollama -> openai_compat -> gemini), 'ollama', 'openai_compat', or 'gemini'.
+    backend: 'auto' (ollama -> openai_compat -> anthropic -> gemini),
+             'ollama', 'openai_compat', 'anthropic', or 'gemini'.
     """
     payload = text or ""
     if file_path:
@@ -103,7 +135,7 @@ def run_local_worker(
     result = ""
     errors: list[str] = []
 
-    backends = ["ollama", "openai_compat", "gemini"] if backend == "auto" else [backend]
+    backends = ["ollama", "openai_compat", "anthropic", "gemini"] if backend == "auto" else [backend]
     for b in backends:
         try:
             if b == "ollama":
@@ -118,11 +150,17 @@ def run_local_worker(
                 result = _call_openai_compat(prompt, url, model, api_key=key)
                 used_route = f"openai_compat:{model}"
                 break
+            if b == "anthropic":
+                model = os.environ.get("TOKEN_SHIELD_ANTHROPIC_MODEL", DEFAULT_ANTHROPIC_MODEL)
+                result = _call_anthropic(prompt, model)
+                used_route = f"anthropic:{model}"
+                break
             if b == "gemini":
                 model = os.environ.get("TOKEN_SHIELD_GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
                 result = _call_gemini(prompt, model)
                 used_route = f"gemini:{model}"
                 break
+            raise RuntimeError(f"Unsupported backend: {b}")
         except (urllib.error.URLError, TimeoutError, RuntimeError, OSError, json.JSONDecodeError) as e:
             errors.append(f"{b}: {e}")
 

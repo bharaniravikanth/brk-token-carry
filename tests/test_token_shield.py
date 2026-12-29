@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
 if SRC not in sys.path:
@@ -20,7 +21,6 @@ class TestTokenShield(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.tmp_path = Path(self.tmp.name)
         os.environ["TOKEN_SHIELD_HOME"] = str(self.tmp_path / "state")
-        # Reload dynamic paths bound at import time
         from token_shield import slice_cache, telemetry
         telemetry.STATE_DIR = self.tmp_path / "state"
         telemetry.TELEMETRY_FILE = telemetry.STATE_DIR / "telemetry.jsonl"
@@ -96,6 +96,45 @@ class TestTokenShield(unittest.TestCase):
         ]:
             self.assertTrue((out / expected).exists(), f"Missing {expected}")
 
+    def test_install_global_non_destructive_and_idempotent(self) -> None:
+        from token_shield.adapters import install_global
+        fake_home = self.tmp_path / "home"
+        (fake_home / ".claude").mkdir(parents=True)
+        (fake_home / ".claude.json").write_text(json.dumps({"mcpServers": {"existing-tool": {"command": "echo"}}}), encoding="utf-8")
+        (fake_home / ".claude" / "CLAUDE.md").write_text("# My Personal Rule\nKeep responses brief.\n", encoding="utf-8")
+        (fake_home / ".gemini" / "config").mkdir(parents=True)
+        (fake_home / ".gemini" / "config" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"cavalry": {"command": "cav"}}}), encoding="utf-8")
+
+        dry = install_global(hosts=["all"], home_dir=fake_home, platform_name="darwin", dry_run=True)
+        self.assertTrue(dry["dry_run"])
+        self.assertFalse((fake_home / ".kiro" / "settings" / "mcp.json").exists())
+
+        res = install_global(hosts=["all"], home_dir=fake_home, platform_name="darwin")
+        self.assertEqual(set(res["hosts"]), {"claude", "gemini", "copilot", "kiro"})
+        self.assertTrue((fake_home / ".claude.json.token-shield.bak").exists())
+        self.assertTrue((fake_home / ".gemini" / "config" / "mcp_config.json.token-shield.bak").exists())
+
+        claude_cfg = json.loads((fake_home / ".claude.json").read_text(encoding="utf-8"))
+        self.assertIn("existing-tool", claude_cfg["mcpServers"])
+        self.assertIn("token-shield", claude_cfg["mcpServers"])
+
+        claude_md = (fake_home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertIn("My Personal Rule", claude_md)
+        self.assertIn("<!-- token-shield:start -->", claude_md)
+
+        ag_cfg = json.loads((fake_home / ".gemini" / "config" / "mcp_config.json").read_text(encoding="utf-8"))
+        self.assertIn("cavalry", ag_cfg["mcpServers"])
+        self.assertIn("token-shield", ag_cfg["mcpServers"])
+        self.assertTrue((fake_home / ".gemini" / "config" / "skills" / "token-shield" / "SKILL.md").exists())
+        self.assertTrue((fake_home / "Library" / "Application Support" / "Code" / "User" / "mcp.json").exists())
+        self.assertTrue((fake_home / ".kiro" / "settings" / "mcp.json").exists())
+        self.assertTrue((fake_home / ".kiro" / "steering" / "token-shield.md").exists())
+
+        # Re-running updates idempotently (no duplicate marker blocks)
+        install_global(hosts=["claude"], home_dir=fake_home, platform_name="darwin")
+        claude_md_2 = (fake_home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertEqual(claude_md_2.count("<!-- token-shield:start -->"), 1)
+
     def test_mcp_stdio_handshake_and_tools(self) -> None:
         env = dict(os.environ, PYTHONPATH=SRC, TOKEN_SHIELD_HOME=str(self.tmp_path / "mcp_state"), TOKEN_SHIELD_HOST="gemini")
         reqs = [
@@ -121,16 +160,27 @@ class TestTokenShield(unittest.TestCase):
         tool_names = [t["name"] for t in resps[1]["result"]["tools"]]
         self.assertEqual(
             tool_names,
-            ["kb_brief", "kb_save", "kb_recall", "kb_delete", "run_compact", "repo_map", "read_slice", "local_worker", "get_stats"],
+            [
+                "kb_brief",
+                "kb_save",
+                "kb_recall",
+                "kb_export",
+                "kb_delete",
+                "run_compact",
+                "repo_map",
+                "read_slice",
+                "local_worker",
+                "get_stats",
+            ],
         )
         self.assertIn("Total Calls : 1", resps[3]["result"]["content"][0]["text"])
 
-    def test_kb_save_recall_staleness_and_carry_forward(self) -> None:
+    def test_kb_repo_and_global_scope_staleness_and_export(self) -> None:
         from token_shield import knowledge_store, telemetry
         src = self.tmp_path / "auth.py"
         src.write_text("def verify(tok): return True\n", encoding="utf-8")
 
-        saved = knowledge_store.kb_save(
+        knowledge_store.kb_save(
             key="auth-flow",
             topic="auth",
             kind="arch",
@@ -138,34 +188,56 @@ class TestTokenShield(unittest.TestCase):
             source_files=[str(src)],
             tokens_burnt=12000,
             root=self.tmp_path,
+            scope="repo",
             host="claude",
         )
-        self.assertEqual(saved["action"], "saved")
+        knowledge_store.kb_save(
+            key="global-style",
+            topic="standards",
+            kind="fact",
+            summary="Use structured logs across every microservice.",
+            tokens_burnt=5000,
+            root=self.tmp_path,
+            scope="global",
+            host="kiro",
+        )
 
-        # Simulated Session 2 in Kiro — source unchanged => FRESH + huge carry-forward savings!
-        brief = knowledge_store.kb_brief(root=self.tmp_path, host="kiro")
-        self.assertIn("[FRESH]", brief)
-        self.assertIn("auth-flow", brief)
-        self.assertIn("fresh=1 stale=0", brief)
+        # Simulated Session 2 in another repo -> still carries forward GLOBAL knowledge!
+        other_repo = self.tmp_path / "other_project"
+        other_repo.mkdir()
+        other_brief = knowledge_store.kb_brief(root=other_repo, scope="both", host="copilot")
+        self.assertIn("[GLOBAL]", other_brief)
+        self.assertIn("global-style", other_brief)
+        self.assertNotIn("auth-flow", other_brief)
 
-        # Modify source file -> Session 3 in Gemini sees STALE only on that fact!
+        # Original repo brief merges BOTH repo + global
+        brief = knowledge_store.kb_brief(root=self.tmp_path, scope="both", host="kiro")
+        self.assertIn("[REPO]", brief)
+        self.assertIn("[GLOBAL]", brief)
+        self.assertIn("fresh=2 stale=0", brief)
+
+        # Modify source file -> STALE flagged only on repo auth-flow
         src.write_text("def verify(tok): return tok.startswith('v2_')\n", encoding="utf-8")
-        recalled = knowledge_store.kb_recall(query="auth", root=self.tmp_path, host="gemini")
+        recalled = knowledge_store.kb_recall(query="auth", root=self.tmp_path, scope="both", host="gemini")
         self.assertIn("[STALE: auth.py]", recalled)
-        self.assertIn("auth-flow", recalled)
 
-        # Confirm carry-forward savings tracked across sessions & hosts
+        # Export Markdown Knowledge Card for non-MCP / web chat models
+        card = knowledge_store.kb_export(root=self.tmp_path, scope="both", host="cli")
+        self.assertIn("# token-shield Knowledge Card", card)
+        self.assertIn("global-style", card)
+        self.assertIn("auth-flow", card)
+
         stats = telemetry.summarize()
         self.assertIn("kb_brief", stats["by_tool"])
         self.assertIn("kb_recall", stats["by_tool"])
-        self.assertGreater(stats["saved_est_tokens"], 20000)
+        self.assertIn("kb_export", stats["by_tool"])
+        self.assertGreater(stats["saved_est_tokens"], 25000)
 
-        # Delete entry cleanly
-        self.assertTrue(knowledge_store.kb_delete("auth-flow", root=self.tmp_path))
-        self.assertFalse(knowledge_store.kb_delete("auth-flow", root=self.tmp_path))
+        self.assertTrue(knowledge_store.kb_delete("auth-flow", root=self.tmp_path, scope="repo"))
+        self.assertTrue(knowledge_store.kb_delete("global-style", root=self.tmp_path, scope="global"))
+        self.assertFalse(knowledge_store.kb_delete("global-style", root=self.tmp_path, scope="both"))
 
     def test_local_worker_openai_compat_routing(self) -> None:
-        from unittest import mock
         from token_shield import local_worker, telemetry
         with (
             mock.patch.dict(os.environ, {"TOKEN_SHIELD_OPENAI_URL": "http://127.0.0.1:1234/v1", "TOKEN_SHIELD_OPENAI_MODEL": "demo-local"}),
@@ -177,6 +249,21 @@ class TestTokenShield(unittest.TestCase):
         self.assertEqual(res["result"], "concise summary")
         stats = telemetry.summarize()
         self.assertGreater(stats["saved_est_tokens"], 900)
+
+    def test_local_worker_anthropic_and_auto_fallback_order(self) -> None:
+        from token_shield import local_worker
+        with (
+            mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-test", "TOKEN_SHIELD_ANTHROPIC_MODEL": "claude-haiku-5-5"}),
+            mock.patch("token_shield.local_worker._call_ollama", side_effect=RuntimeError("offline")),
+            mock.patch("token_shield.local_worker._call_openai_compat", side_effect=RuntimeError("unset")),
+            mock.patch("token_shield.local_worker._call_anthropic", return_value="haiku answer") as m_anth,
+            mock.patch("token_shield.local_worker._call_gemini", return_value="gemini answer") as m_gem,
+        ):
+            res = local_worker.run_local_worker("triage", text="y" * 2000, backend="auto", host="claude")
+        m_anth.assert_called_once()
+        m_gem.assert_not_called()
+        self.assertEqual(res["route"], "anthropic:claude-haiku-5-5")
+        self.assertEqual(res["result"], "haiku answer")
 
 
 if __name__ == "__main__":

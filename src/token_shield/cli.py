@@ -24,6 +24,35 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_install_global(args: argparse.Namespace) -> int:
+    hosts = [h.strip().lower() for h in args.hosts.split(",") if h.strip()]
+    res = adapters.install_global(
+        hosts=hosts,
+        home_dir=args.home,
+        overwrite=args.overwrite,
+        dry_run=args.dry_run,
+    )
+    prefix = "[DRY RUN] " if res["dry_run"] else ""
+    print(f"{prefix}token-shield global install ({res['home']}) for hosts: {', '.join(res['hosts'])}")
+    if res["updated"]:
+        print(f"Merged / Updated ({len(res['updated'])}):")
+        for p in res["updated"]:
+            print(f"  ~ {p}")
+    if res["created"]:
+        print(f"Created ({len(res['created'])}):")
+        for p in res["created"]:
+            print(f"  + {p}")
+    if res["backups"]:
+        print(f"Backups ({len(res['backups'])}):")
+        for p in res["backups"]:
+            print(f"  * {p}")
+    if res["skipped"]:
+        print(f"Skipped existing ({len(res['skipped'])}) — pass --overwrite to replace:")
+        for p in res["skipped"]:
+            print(f"  = {p}")
+    return 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     command = args.command
     if command and command[0] == "--":
@@ -72,7 +101,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
 def cmd_kb(args: argparse.Namespace) -> int:
     act = args.kb_action
     if act == "brief":
-        print(knowledge_store.kb_brief(args.root, max_chars=args.max_chars, host=args.host))
+        print(knowledge_store.kb_brief(args.root, max_chars=args.max_chars, scope=args.scope, host=args.host))
         return 0
     if act == "save":
         files = [f.strip() for f in (args.files or "").split(",") if f.strip()]
@@ -84,19 +113,39 @@ def cmd_kb(args: argparse.Namespace) -> int:
             source_files=files,
             tokens_burnt=args.tokens_burnt,
             root=args.root,
+            scope=args.scope,
             host=args.host,
         )
-        print(f"{res['action'].upper()} {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}")
+        print(f"{res['action'].upper()} [{res['scope']}] {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}")
         return 0
     if act == "recall":
-        print(knowledge_store.kb_recall(query=args.query, topic=args.topic, kind=args.kind, max_items=args.max_items, root=args.root, host=args.host))
+        print(
+            knowledge_store.kb_recall(
+                query=args.query,
+                topic=args.topic,
+                kind=args.kind,
+                max_items=args.max_items,
+                root=args.root,
+                scope=args.scope,
+                host=args.host,
+            )
+        )
+        return 0
+    if act == "export":
+        print(knowledge_store.kb_export(root=args.root, scope=args.scope, max_chars=args.max_chars, host=args.host))
         return 0
     if act == "bootstrap":
-        res = knowledge_store.kb_bootstrap(args.root, use_worker=not args.no_worker, backend=args.backend, host=args.host)
-        print(f"Bootstrapped {res['entries']} KB entry(ies) -> {res['kb_path']} (worker={res['worker_route']})")
+        res = knowledge_store.kb_bootstrap(
+            args.root,
+            use_worker=not args.no_worker,
+            backend=args.backend,
+            scope=args.scope,
+            host=args.host,
+        )
+        print(f"Bootstrapped [{res['scope']}] {res['entries']} KB entry(ies) -> {res['kb_path']} (worker={res['worker_route']})")
         return 0
     if act == "delete":
-        ok = knowledge_store.kb_delete(args.key_or_id, root=args.root)
+        ok = knowledge_store.kb_delete(args.key_or_id, root=args.root, scope=args.scope)
         print("Deleted." if ok else "Entry not found.")
         return 0 if ok else 1
     return 2
@@ -118,14 +167,21 @@ def cmd_handoff(args: argparse.Namespace) -> int:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(prog="token-shield", description="Cut wasted LLM tokens across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.")
+    p = argparse.ArgumentParser(prog="token-shield", description="Cut wasted LLM tokens & carry forward a persistent KB across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.")
     sub = p.add_subparsers(dest="subcommand", required=True)
 
-    pi = sub.add_parser("init", help="Generate configs for claude, gemini, copilot, kiro")
+    pi = sub.add_parser("init", help="Generate per-repo configs for claude, gemini, copilot, kiro")
     pi.add_argument("dir", nargs="?", default=".", help="Target repository directory")
     pi.add_argument("--hosts", default="all", help="Comma-separated: all | claude,gemini,copilot,kiro")
     pi.add_argument("--overwrite", action="store_true")
     pi.set_defaults(func=cmd_init)
+
+    pg = sub.add_parser("install-global", help="Non-destructively wire token-shield globally across all 4 hosts")
+    pg.add_argument("--hosts", default="all", help="Comma-separated: all | claude,gemini,copilot,kiro")
+    pg.add_argument("--home", default=None, help="Override home directory (useful for testing)")
+    pg.add_argument("--overwrite", action="store_true")
+    pg.add_argument("--dry-run", action="store_true", help="Preview changes without writing files")
+    pg.set_defaults(func=cmd_install_global)
 
     pr = sub.add_parser("run", help="Run command and return compact output (raw log archived)")
     pr.add_argument("--cwd", default=None)
@@ -149,12 +205,12 @@ def main() -> None:
     ps.add_argument("--host", default="cli")
     ps.set_defaults(func=cmd_slice)
 
-    pl = sub.add_parser("local", help="Offload task to Ollama (qwen2.5:7b) or Gemini")
+    pl = sub.add_parser("local", help="Offload task to Ollama, OpenAI-compat, Anthropic Haiku 5.5, or Gemini")
     pl.add_argument("task")
     pl.add_argument("--text", default=None)
     pl.add_argument("--file", default=None)
     pl.add_argument("--stdin", action="store_true")
-    pl.add_argument("--backend", choices=["auto", "ollama", "openai_compat", "gemini"], default="auto")
+    pl.add_argument("--backend", choices=list(local_worker.VALID_BACKENDS), default="auto")
     pl.add_argument("--host", default="cli")
     pl.set_defaults(func=cmd_local)
 
@@ -162,11 +218,12 @@ def main() -> None:
     pst.add_argument("--json", action="store_true")
     pst.set_defaults(func=cmd_stats)
 
-    pkb = sub.add_parser("kb", help="Persistent cross-session Knowledge Base (.token-shield/kb.json)")
+    pkb = sub.add_parser("kb", help="Persistent cross-session Knowledge Base (repo + global)")
     ksub = pkb.add_subparsers(dest="kb_action", required=True)
 
     kb_b = ksub.add_parser("brief", help="Print compact session-start knowledge card")
     kb_b.add_argument("--root", default=".")
+    kb_b.add_argument("--scope", choices=["repo", "global", "both"], default="both")
     kb_b.add_argument("--max-chars", type=int, default=1800)
     kb_b.add_argument("--host", default="cli")
     kb_b.set_defaults(func=cmd_kb)
@@ -176,6 +233,7 @@ def main() -> None:
     kb_s.add_argument("summary")
     kb_s.add_argument("--topic", default="general")
     kb_s.add_argument("--kind", choices=["fact", "arch", "gotcha", "command"], default="fact")
+    kb_s.add_argument("--scope", choices=["repo", "global"], default="repo")
     kb_s.add_argument("--files", default="", help="Comma-separated source file paths for SHA-256 staleness tracking")
     kb_s.add_argument("--tokens-burnt", type=int, default=0)
     kb_s.add_argument("--root", default=".")
@@ -186,20 +244,30 @@ def main() -> None:
     kb_r.add_argument("query", nargs="?", default="")
     kb_r.add_argument("--topic", default="")
     kb_r.add_argument("--kind", default="")
+    kb_r.add_argument("--scope", choices=["repo", "global", "both"], default="both")
     kb_r.add_argument("--max-items", type=int, default=12)
     kb_r.add_argument("--root", default=".")
     kb_r.add_argument("--host", default="cli")
     kb_r.set_defaults(func=cmd_kb)
 
+    kb_e = ksub.add_parser("export", help="Export Markdown Knowledge Card for ANY chat / non-MCP model")
+    kb_e.add_argument("--root", default=".")
+    kb_e.add_argument("--scope", choices=["repo", "global", "both"], default="both")
+    kb_e.add_argument("--max-chars", type=int, default=2400)
+    kb_e.add_argument("--host", default="cli")
+    kb_e.set_defaults(func=cmd_kb)
+
     kb_boot = ksub.add_parser("bootstrap", help="Seed KB once from repo_map + optional local_worker")
     kb_boot.add_argument("--root", default=".")
+    kb_boot.add_argument("--scope", choices=["repo", "global"], default="repo")
     kb_boot.add_argument("--no-worker", action="store_true")
-    kb_boot.add_argument("--backend", choices=["auto", "ollama", "openai_compat", "gemini"], default="auto")
+    kb_boot.add_argument("--backend", choices=list(local_worker.VALID_BACKENDS), default="auto")
     kb_boot.add_argument("--host", default="cli")
     kb_boot.set_defaults(func=cmd_kb)
 
     kb_d = ksub.add_parser("delete", help="Delete an obsolete KB entry by key or id")
     kb_d.add_argument("key_or_id")
+    kb_d.add_argument("--scope", choices=["repo", "global", "both"], default="repo")
     kb_d.add_argument("--root", default=".")
     kb_d.add_argument("--host", default="cli")
     kb_d.set_defaults(func=cmd_kb)

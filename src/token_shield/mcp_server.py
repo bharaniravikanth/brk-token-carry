@@ -14,18 +14,19 @@ PROTOCOL_VERSION = "2024-11-05"
 TOOLS = [
     {
         "name": "kb_brief",
-        "description": "FIRST CALL IN A NEW SESSION: Return a compact cached project knowledge card (architecture, commands, gotchas, verified facts) with FRESH/STALE file-hash tags so you never re-burn tokens re-learning the repo.",
+        "description": "FIRST CALL IN A NEW SESSION: Return a compact cached knowledge card (architecture, commands, gotchas, verified facts) merging repo + global KB with FRESH/STALE file-hash tags across ALL 4 hosts.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "root": {"type": "string", "default": "."},
+                "scope": {"type": "string", "enum": ["repo", "global", "both"], "default": "both"},
                 "max_chars": {"type": "integer", "default": 1800},
             },
         },
     },
     {
         "name": "kb_save",
-        "description": "Persist a compact verified fact, architecture insight, command, or gotcha into .token-shield/kb.json with SHA-256 source-file hashes and origin token cost so future sessions across ALL hosts reuse it.",
+        "description": "Persist a compact verified fact, architecture insight, command, or gotcha into repo (.token-shield/kb.json) or global (~/.token-shield/global_kb.json) KB with SHA-256 hashes and origin token cost.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -33,6 +34,7 @@ TOOLS = [
                 "summary": {"type": "string", "description": "Atomic verified takeaway (<= 360 chars)."},
                 "topic": {"type": "string", "default": "general"},
                 "kind": {"type": "string", "enum": ["fact", "arch", "gotcha", "command"], "default": "fact"},
+                "scope": {"type": "string", "enum": ["repo", "global"], "default": "repo", "description": "Use 'global' to carry across ALL repos and hosts."},
                 "source_files": {"type": "array", "items": {"type": "string"}},
                 "tokens_burnt": {"type": "integer", "default": 0, "description": "Approx tokens spent learning this fact once."},
                 "root": {"type": "string", "default": "."},
@@ -42,25 +44,39 @@ TOOLS = [
     },
     {
         "name": "kb_recall",
-        "description": "Search persisted cross-session knowledge entries by query, topic, or kind, returning FRESH/STALE status and recording carry-forward tokens saved.",
+        "description": "Search persisted cross-session knowledge entries across repo and/or global KB, returning FRESH/STALE status and recording carry-forward tokens saved.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "default": ""},
                 "topic": {"type": "string", "default": ""},
                 "kind": {"type": "string", "default": ""},
+                "scope": {"type": "string", "enum": ["repo", "global", "both"], "default": "both"},
                 "max_items": {"type": "integer", "default": 12},
                 "root": {"type": "string", "default": "."},
             },
         },
     },
     {
+        "name": "kb_export",
+        "description": "Export a compact copy-pasteable Markdown Knowledge Card (repo + global) for ANY web chat or non-MCP model (Claude, Gemini, Copilot, Kiro, ChatGPT, Ollama).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "root": {"type": "string", "default": "."},
+                "scope": {"type": "string", "enum": ["repo", "global", "both"], "default": "both"},
+                "max_chars": {"type": "integer", "default": 2400},
+            },
+        },
+    },
+    {
         "name": "kb_delete",
-        "description": "Delete an obsolete knowledge entry by key or id.",
+        "description": "Delete an obsolete knowledge entry by key or id from repo, global, or both KBs.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "key_or_id": {"type": "string"},
+                "scope": {"type": "string", "enum": ["repo", "global", "both"], "default": "repo"},
                 "root": {"type": "string", "default": "."},
             },
             "required": ["key_or_id"],
@@ -107,21 +123,21 @@ TOOLS = [
     },
     {
         "name": "local_worker",
-        "description": "Offload summarization, JSON extraction, commit messages, or log triage to Ollama (0 cloud tokens), any OpenAI-compatible server, or Gemini fallback.",
+        "description": "Offload summarization, JSON extraction, commit messages, or log triage to Ollama (0 cloud tokens), any OpenAI-compatible server, Anthropic Haiku 5.5, or Gemini fallback.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "task": {"type": "string", "description": "Short instruction for the worker model."},
                 "text": {"type": "string", "description": "Inline text input (optional if file_path set)."},
                 "file_path": {"type": "string", "description": "Path to file to process."},
-                "backend": {"type": "string", "enum": ["auto", "ollama", "openai_compat", "gemini"], "default": "auto"},
+                "backend": {"type": "string", "enum": ["auto", "ollama", "openai_compat", "anthropic", "gemini"], "default": "auto"},
             },
             "required": ["task"],
         },
     },
     {
         "name": "get_stats",
-        "description": "Show estimated tokens saved (including KB carry-forward reuse!) across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.",
+        "description": "Show estimated tokens saved (including repo + global KB carry-forward reuse) across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -129,7 +145,11 @@ TOOLS = [
 
 def _call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
     if name == "kb_brief":
-        return knowledge_store.kb_brief(args.get("root", "."), max_chars=int(args.get("max_chars", 1800))), False
+        return knowledge_store.kb_brief(
+            args.get("root", "."),
+            max_chars=int(args.get("max_chars", 1800)),
+            scope=args.get("scope", "both"),
+        ), False
     if name == "kb_save":
         res = knowledge_store.kb_save(
             key=args["key"],
@@ -139,8 +159,9 @@ def _call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             source_files=args.get("source_files"),
             tokens_burnt=int(args.get("tokens_burnt", 0)),
             root=args.get("root", "."),
+            scope=args.get("scope", "repo"),
         )
-        return f"{res['action'].upper()} {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}", False
+        return f"{res['action'].upper()} [{res['scope']}] {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}", False
     if name == "kb_recall":
         out = knowledge_store.kb_recall(
             query=args.get("query", ""),
@@ -148,10 +169,22 @@ def _call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             kind=args.get("kind", ""),
             max_items=int(args.get("max_items", 12)),
             root=args.get("root", "."),
+            scope=args.get("scope", "both"),
+        )
+        return out, False
+    if name == "kb_export":
+        out = knowledge_store.kb_export(
+            root=args.get("root", "."),
+            scope=args.get("scope", "both"),
+            max_chars=int(args.get("max_chars", 2400)),
         )
         return out, False
     if name == "kb_delete":
-        ok = knowledge_store.kb_delete(args["key_or_id"], root=args.get("root", "."))
+        ok = knowledge_store.kb_delete(
+            args["key_or_id"],
+            root=args.get("root", "."),
+            scope=args.get("scope", "repo"),
+        )
         return ("Deleted." if ok else "Entry not found."), not ok
     if name == "run_compact":
         res = compactor.run_compact(
