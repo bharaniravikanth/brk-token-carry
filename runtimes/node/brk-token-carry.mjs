@@ -96,8 +96,27 @@ function statsSummary(asJson = false) {
   return lines.join("\n");
 }
 
-function sessionMetrics(root = ".", sid = "all", budget = 200000) {
-  const b = Math.max(1, Number(budget) || 200000);
+const HOST_BUDGETS = { default: 200000, claude: 200000, antigravity: 1048576, gemini: 1048576, copilot: 128000, kiro: 200000 };
+function detectHostBudget() {
+  const envB = Number(String(process.env.BRK_TOKEN_CARRY_BUDGET || "").replace(/[,_]/g, ""));
+  if (envB > 0) return [Math.floor(envB), "env"];
+  const ccMax = Number(String(process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS || "").replace(/[,_]/g, ""));
+  if (ccMax > 0) return [Math.floor(ccMax), "claude-env"];
+  if ((process.env.ANTHROPIC_MODEL || "").toLowerCase().includes("[1m]")) return [1048576, "claude-1m"];
+  const h = (process.env.BRK_TOKEN_CARRY_HOST || "").trim().toLowerCase();
+  if (h && h !== "cli" && HOST_BUDGETS[h]) return [HOST_BUDGETS[h], h];
+  if (process.env.ANTIGRAVITY_AGENT || process.env.ANTIGRAVITY_GEMINI_DIR || process.env.ANTIGRAVITY_VSCODE_HOST) return [1048576, "antigravity"];
+  if (process.env.GEMINI_CLI || process.env.GEMINI_CLI_VERSION || process.env.GEMINI_CLI_HOME) return [1048576, "gemini"];
+  if (process.env.CLAUDECODE || process.env.CLAUDE_CODE_ENTRYPOINT) return [200000, "claude"];
+  const tp = (process.env.TERM_PROGRAM || "").trim().toLowerCase();
+  if (process.env.KIRO_SESSION || process.env.KIRO_TERM || tp === "kiro") return [200000, "kiro"];
+  if (tp === "vscode" || process.env.VSCODE_PID) return [128000, "copilot"];
+  return [200000, "default"];
+}
+function sessionMetrics(root = ".", sid = "all", budget = 0) {
+  const [autoB, src] = detectHostBudget();
+  const b = budget > 0 ? Math.max(1, Number(budget)) : autoB;
+  const bSrc = budget > 0 ? "override" : src;
   const events = loadEvents();
   const filtered = sid && sid !== "all" ? events.filter(e => (e.session_id || `${e.host}-s1`) === sid) : events;
   const raw = filtered.reduce((acc, e) => acc + Number(e.raw_est_tokens || 0), 0);
@@ -107,7 +126,7 @@ function sessionMetrics(root = ".", sid = "all", budget = 200000) {
   const pctUsed = Math.round(Math.min(100, (burnt / b) * 100) * 10) / 10;
   const pctSaved = raw ? Math.round((saved / raw) * 1000) / 10 : 0;
   return [
-    `[brk-token-carry Session Metrics | session=${sid || "all"} | project=${path.basename(path.resolve(root))}]`,
+    `[brk-token-carry Session Metrics | session=${sid || "all"} | project=${path.basename(path.resolve(root))} | budget_source=${bSrc}]`,
     `Tokens Available : ${avail.toLocaleString()} / ${b.toLocaleString()} (${(100 - pctUsed).toFixed(1)}% left)`,
     `Tokens Burnt     : ${burnt.toLocaleString()} (${pctUsed}% of budget)`,
     `Tokens Saved     : ${saved.toLocaleString()} (${pctSaved}% vs ${raw.toLocaleString()} raw est.)`,
@@ -557,7 +576,7 @@ async function callTool(name, a = {}) {
   if (name === "repo_map") return [buildRepoMap(a.root || ".", a.max_files || 80), false];
   if (name === "read_slice") return [readSlice(a.path, a.start_line || 1, a.end_line || 120, !!a.force), false];
   if (name === "local_worker") { const r = await runWorker(a.task, a.text, a.file_path, a.backend || "auto"); return [`[route=${r.route}]\n${r.result}`, false]; }
-  if (name === "session_metrics") return [sessionMetrics(a.root || ".", a.session_id || "all", a.budget || 200000), false];
+  if (name === "session_metrics") return [sessionMetrics(a.root || ".", a.session_id || "all", Number(a.budget || 0)), false];
   if (name === "get_stats") return [statsSummary(false), false];
   return [`Unknown tool: ${name}`, true];
 }
@@ -602,7 +621,7 @@ else if (cmd === "run") {
   const sub = dash >= 0 ? args.slice(dash + 1) : args.slice(1);
   const r = runCompact(sub, flagVal("--cwd", ""), Number(flagVal("--max-errors", "20")), Number(flagVal("--tail-lines", "20")));
   console.log(r.output); process.exit(r.exit_code);
-} else if (cmd === "metrics") console.log(sessionMetrics(flagVal("--root", "."), flagVal("--session", "all"), Number(flagVal("--budget", "200000"))));
+} else if (cmd === "metrics") console.log(sessionMetrics(flagVal("--root", "."), flagVal("--session", "all"), Number(flagVal("--budget", "0"))));
 else if (cmd === "kb") {
   const act = args[1];
   if (act === "brief") console.log(kbBrief(flagVal("--root", "."), Number(flagVal("--max-chars", "1800")), flagVal("--scope", "both"), undefined, !args.includes("--skip-confirm")));

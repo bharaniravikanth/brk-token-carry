@@ -27,20 +27,49 @@ HOST_BUDGET_PRESETS = {
 }
 
 
+def _parse_int_budget(raw: str | None) -> int | None:
+    s = (raw or "").strip().lower().replace(",", "").replace("_", "")
+    if not s:
+        return None
+    if s.endswith("m") and s[:-1].isdigit():
+        val = int(s[:-1]) * 1_048_576
+        return val if val > 0 else None
+    if s.endswith("k") and s[:-1].isdigit():
+        val = int(s[:-1]) * 1_000
+        return val if val > 0 else None
+    return int(s) if s.isdigit() and int(s) > 0 else None
+
+
 def detect_host(explicit_host: str | None = None) -> str:
     """Detect active AI host from explicit arg, BRK_TOKEN_CARRY_HOST, or documented host env vars."""
-    if explicit_host and explicit_host.strip():
+    if explicit_host and explicit_host.strip() and explicit_host.strip().lower() != "cli":
         return explicit_host.strip().lower()
     env_host = os.environ.get("BRK_TOKEN_CARRY_HOST", "").strip().lower()
     if env_host and env_host != "cli":
         return env_host
-    if os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("ANTIGRAVITY_GEMINI_DIR"):
+    # Check Antigravity before VS Code because Antigravity is VS Code-based.
+    if os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("ANTIGRAVITY_GEMINI_DIR") or os.environ.get("ANTIGRAVITY_VSCODE_HOST"):
         return "antigravity"
-    if os.environ.get("CLAUDECODE"):
+    if os.environ.get("GEMINI_CLI") or os.environ.get("GEMINI_CLI_VERSION") or os.environ.get("GEMINI_CLI_HOME"):
+        return "gemini"
+    if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT") or os.environ.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"):
         return "claude"
-    if os.environ.get("KIRO_SESSION"):
+    term_prog = os.environ.get("TERM_PROGRAM", "").strip().lower()
+    if os.environ.get("KIRO_SESSION") or os.environ.get("KIRO_TERM") or term_prog == "kiro":
         return "kiro"
+    if term_prog == "vscode" or os.environ.get("VSCODE_PID"):
+        return "copilot"
     return "default"
+
+
+def _host_reported_budget() -> tuple[int, str] | None:
+    """Read documented per-host context-window env vars when available."""
+    claude_max = _parse_int_budget(os.environ.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"))
+    if claude_max:
+        return claude_max, "claude-env"
+    if "[1m]" in os.environ.get("ANTHROPIC_MODEL", "").lower():
+        return 1_048_576, "claude-1m"
+    return None
 
 
 def _budget_file() -> Path:
@@ -49,11 +78,14 @@ def _budget_file() -> Path:
 
 def load_budget(default_budget: int | None = None, host: str | None = None) -> dict:
     detected = detect_host(host)
-    env_budget = os.environ.get("BRK_TOKEN_CARRY_BUDGET", "").strip()
+    env_budget = _parse_int_budget(os.environ.get("BRK_TOKEN_CARRY_BUDGET"))
+    reported = _host_reported_budget()
     if default_budget is not None:
         base_budget, source = max(1, int(default_budget)), "override"
-    elif env_budget.isdigit() and int(env_budget) > 0:
-        base_budget, source = int(env_budget), "env"
+    elif env_budget is not None:
+        base_budget, source = env_budget, "env"
+    elif reported is not None:
+        base_budget, source = reported
     else:
         base_budget = HOST_BUDGET_PRESETS.get(detected, telemetry.DEFAULT_BUDGET)
         source = detected if detected in HOST_BUDGET_PRESETS else "default"
@@ -69,7 +101,7 @@ def load_budget(default_budget: int | None = None, host: str | None = None) -> d
         try:
             saved = json.loads(bf.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
-                if default_budget is None and not (env_budget.isdigit() and int(env_budget) > 0):
+                if default_budget is None and env_budget is None and reported is None:
                     if int(saved.get("default", 0)) > 0:
                         data["default"] = int(saved["default"])
                         data["source"] = "saved"
@@ -98,7 +130,17 @@ def build_snapshot(
     budget_override: int | None = None,
 ) -> dict:
     """Build complete dashboard payload for a chosen session (or all sessions combined)."""
-    budget_cfg = load_budget()
+    # Peek at the selected session's host when no explicit/env/saved budget exists.
+    session_host_hint: str | None = None
+    if not budget_override and session_id and session_id != "all":
+        prelim = telemetry.group_sessions(budget=telemetry.DEFAULT_BUDGET)["sessions"]
+        hit = next((s for s in prelim if s["session_id"] == session_id), None)
+        if hit and hit.get("hosts"):
+            h0 = str(hit["hosts"][0]).lower()
+            if h0 in HOST_BUDGET_PRESETS:
+                session_host_hint = h0
+
+    budget_cfg = load_budget(host=session_host_hint)
     if budget_override:
         budget, budget_source = max(1, int(budget_override)), "override"
     else:

@@ -132,8 +132,29 @@ def stats_summary(as_json = false)
   lines.join("\n")
 end
 
-def session_metrics(root = ".", sid = "all", budget = 200_000)
-  b = [1, budget.to_i].max
+HOST_BUDGETS = { "default" => 200_000, "claude" => 200_000, "antigravity" => 1_048_576, "gemini" => 1_048_576, "copilot" => 128_000, "kiro" => 200_000 }.freeze
+
+def detect_host_budget
+  env_b = ENV["BRK_TOKEN_CARRY_BUDGET"].to_s.gsub(/[,_]/, "").to_i
+  return [env_b, "env"] if env_b > 0
+  cc_max = ENV["CLAUDE_CODE_MAX_CONTEXT_TOKENS"].to_s.gsub(/[,_]/, "").to_i
+  return [cc_max, "claude-env"] if cc_max > 0
+  return [1_048_576, "claude-1m"] if ENV["ANTHROPIC_MODEL"].to_s.downcase.include?("[1m]")
+  h = ENV["BRK_TOKEN_CARRY_HOST"].to_s.strip.downcase
+  return [HOST_BUDGETS[h], h] if !h.empty? && h != "cli" && HOST_BUDGETS.key?(h)
+  return [1_048_576, "antigravity"] if ENV["ANTIGRAVITY_AGENT"] || ENV["ANTIGRAVITY_GEMINI_DIR"] || ENV["ANTIGRAVITY_VSCODE_HOST"]
+  return [1_048_576, "gemini"] if ENV["GEMINI_CLI"] || ENV["GEMINI_CLI_VERSION"] || ENV["GEMINI_CLI_HOME"]
+  return [200_000, "claude"] if ENV["CLAUDECODE"] || ENV["CLAUDE_CODE_ENTRYPOINT"]
+  tp = ENV["TERM_PROGRAM"].to_s.strip.downcase
+  return [200_000, "kiro"] if ENV["KIRO_SESSION"] || ENV["KIRO_TERM"] || tp == "kiro"
+  return [128_000, "copilot"] if tp == "vscode" || ENV["VSCODE_PID"]
+  [200_000, "default"]
+end
+
+def session_metrics(root = ".", sid = "all", budget = 0)
+  auto_b, src = detect_host_budget
+  b = budget.to_i > 0 ? [1, budget.to_i].max : auto_b
+  b_src = budget.to_i > 0 ? "override" : src
   events = load_events
   filtered = (!sid.to_s.empty? && sid != "all") ? events.select { |e| (e["session_id"] || "#{e['host']}-s1") == sid } : events
   raw = filtered.inject(0) { |a, e| a + e["raw_est_tokens"].to_i }
@@ -143,7 +164,7 @@ def session_metrics(root = ".", sid = "all", budget = 200_000)
   pct_used = [100.0, (burnt * 100.0) / b].min.round(1)
   pct_saved = raw > 0 ? ((saved * 100.0) / raw).round(1) : 0.0
   [
-    "[brk-token-carry Session Metrics | session=#{sid || 'all'} | project=#{File.basename(File.expand_path(root))}]",
+    "[brk-token-carry Session Metrics | session=#{sid || 'all'} | project=#{File.basename(File.expand_path(root))} | budget_source=#{b_src}]",
     "Tokens Available : #{avail} / #{b} (#{(100.0 - pct_used).round(1)}% left)",
     "Tokens Burnt     : #{burnt} (#{pct_used}% of budget)",
     "Tokens Saved     : #{saved} (#{pct_saved}% vs #{raw} raw est.)",
@@ -623,7 +644,7 @@ def call_tool(name, a)
   when "repo_map" then [build_repo_map(a["root"] || ".", (a["max_files"] || 80).to_i), false]
   when "read_slice" then [read_slice(a["path"], (a["start_line"] || 1).to_i, (a["end_line"] || 120).to_i, !!a["force"]), false]
   when "local_worker" then route, ans = run_worker(a["task"], a["text"], a["file_path"], a["backend"] || "auto"); ["[route=#{route}]\n#{ans}", false]
-  when "session_metrics" then [session_metrics(a["root"] || ".", a["session_id"] || "all", (a["budget"] || 200_000).to_i), false]
+  when "session_metrics" then [session_metrics(a["root"] || ".", a["session_id"] || "all", a["budget"].to_i), false]
   when "get_stats" then [stats_summary(false), false]
   else ["Unknown tool: #{name}", true]
   end
@@ -683,7 +704,7 @@ when "run"
   sub = dash ? ARGV[(dash + 1)..-1] : ARGV[1..-1]
   code, out = run_compact(sub, flag_val(ARGV, "--cwd", nil), flag_val(ARGV, "--max-errors", "20").to_i, flag_val(ARGV, "--tail-lines", "20").to_i)
   puts out; exit(code)
-when "metrics" then puts session_metrics(flag_val(ARGV, "--root", "."), flag_val(ARGV, "--session", "all"), flag_val(ARGV, "--budget", "200000").to_i)
+when "metrics" then puts session_metrics(flag_val(ARGV, "--root", "."), flag_val(ARGV, "--session", "all"), flag_val(ARGV, "--budget", "0").to_i)
 when "kb"
   act = ARGV[1]
   case act

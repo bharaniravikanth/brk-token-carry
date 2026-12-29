@@ -403,22 +403,41 @@ class TestBrkTokenCarry(unittest.TestCase):
         self.assertEqual({r["tool"] for r in rows}, {"repo_map", "kb_save"})
 
     def test_antigravity_host_budget_and_override(self) -> None:
-        from brk_token_carry import dashboard
-        with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1", "BRK_TOKEN_CARRY_HOST": "", "BRK_TOKEN_CARRY_BUDGET": ""}, clear=False):
-            snap = dashboard.build_snapshot(root=self.tmp_path)
-            self.assertEqual(snap["budget"], 1_048_576)
-            self.assertEqual(snap["budget_source"], "antigravity")
-        with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "", "ANTIGRAVITY_GEMINI_DIR": "", "BRK_TOKEN_CARRY_HOST": "copilot", "BRK_TOKEN_CARRY_BUDGET": ""}, clear=False):
-            snap_cp = dashboard.build_snapshot(root=self.tmp_path)
-            self.assertEqual(snap_cp["budget"], 128_000)
-            self.assertEqual(snap_cp["budget_source"], "copilot")
-        with mock.patch.dict(os.environ, {"ANTIGRAVITY_AGENT": "1", "BRK_TOKEN_CARRY_BUDGET": "50000"}, clear=False):
-            snap_env = dashboard.build_snapshot(root=self.tmp_path)
-            self.assertEqual(snap_env["budget"], 50_000)
-            self.assertEqual(snap_env["budget_source"], "env")
-        snap_ov = dashboard.build_snapshot(root=self.tmp_path, budget_override=32_000)
-        self.assertEqual(snap_ov["budget"], 32_000)
-        self.assertEqual(snap_ov["budget_source"], "override")
+        from brk_token_carry import dashboard, telemetry
+        base_clear = {
+            "ANTIGRAVITY_AGENT": "", "ANTIGRAVITY_GEMINI_DIR": "", "ANTIGRAVITY_VSCODE_HOST": "",
+            "GEMINI_CLI": "", "GEMINI_CLI_VERSION": "", "GEMINI_CLI_HOME": "",
+            "CLAUDECODE": "", "CLAUDE_CODE_ENTRYPOINT": "", "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "", "ANTHROPIC_MODEL": "",
+            "KIRO_SESSION": "", "KIRO_TERM": "", "TERM_PROGRAM": "", "VSCODE_PID": "",
+            "BRK_TOKEN_CARRY_HOST": "", "BRK_TOKEN_CARRY_BUDGET": "",
+        }
+        cases = [
+            ({"ANTIGRAVITY_AGENT": "1"}, 1_048_576, "antigravity"),
+            # Antigravity also sets VSCODE_PID / TERM_PROGRAM=vscode; Antigravity must win.
+            ({"ANTIGRAVITY_VSCODE_HOST": "1", "VSCODE_PID": "99", "TERM_PROGRAM": "vscode"}, 1_048_576, "antigravity"),
+            ({"GEMINI_CLI": "1"}, 1_048_576, "gemini"),
+            ({"CLAUDECODE": "1"}, 200_000, "claude"),
+            ({"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1048576"}, 1_048_576, "claude-env"),
+            ({"CLAUDECODE": "1", "ANTHROPIC_MODEL": "opus[1m]"}, 1_048_576, "claude-1m"),
+            ({"KIRO_SESSION": "abc"}, 200_000, "kiro"),
+            ({"TERM_PROGRAM": "vscode"}, 128_000, "copilot"),
+            ({"ANTIGRAVITY_AGENT": "1", "BRK_TOKEN_CARRY_BUDGET": "50000"}, 50_000, "env"),
+        ]
+        for extra, exp_budget, exp_src in cases:
+            with mock.patch.dict(os.environ, {**base_clear, **extra}, clear=False):
+                snap = dashboard.build_snapshot(root=self.tmp_path)
+                self.assertEqual((snap["budget"], snap["budget_source"]), (exp_budget, exp_src), f"Failed for {extra}")
+
+        # Explicit override wins over everything
+        with mock.patch.dict(os.environ, {**base_clear, "ANTIGRAVITY_AGENT": "1"}, clear=False):
+            snap_ov = dashboard.build_snapshot(root=self.tmp_path, budget_override=32_000)
+            self.assertEqual((snap_ov["budget"], snap_ov["budget_source"]), (32_000, "override"))
+
+        # Selecting a session from another host picks that host's preset when no env/saved budget is set
+        telemetry.record("repo_map", 4000, 400, host="copilot", session_id="copilot-pick")
+        with mock.patch.dict(os.environ, base_clear, clear=False):
+            snap_sess = dashboard.build_snapshot(root=self.tmp_path, session_id="copilot-pick")
+            self.assertEqual((snap_sess["budget"], snap_sess["budget_source"]), (128_000, "copilot"))
 
     def test_dashboard_sessions_budget_and_html_export(self) -> None:
         from brk_token_carry import dashboard, knowledge_store, telemetry

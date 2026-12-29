@@ -886,6 +886,7 @@ Inputs longer than 40,000 characters are trimmed before sending to the worker mo
 | --- | --- | --- |
 | `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.db`, `slice_cache.json`, `telemetry.jsonl`, `ui_budget.json`, and `logs/` |
 | `BRK_TOKEN_CARRY_AUTO_PERSIST` | `1` | Auto-save every query & result into SQLite `query_log` with secret redaction (`0`/`false`/`no`/`off` disables) |
+| `BRK_TOKEN_CARRY_BUDGET` | *(auto)* | Optional token budget override (`1048576`, `200k`, `1m`). Otherwise reads `CLAUDE_CODE_MAX_CONTEXT_TOKENS` / `ANTHROPIC_MODEL` `[1m]`, saved `ui_budget.json`, or detects Antigravity/Gemini (`1,048,576`), Claude Code/Kiro (`200,000`), and VS Code Copilot (`128,000`) |
 | `BRK_TOKEN_CARRY_HOST` | `cli` *(or `<rt>-cli`)* | Host tag written into telemetry |
 | `BRK_TOKEN_CARRY_SESSION` | `<host>-<YYYYMMDD>` | Optional explicit session ID to group calls in the Token Board UI |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |
