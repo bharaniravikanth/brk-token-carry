@@ -63,17 +63,22 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 2
     cmd_arg: str | list[str] = command if len(command) > 1 else command[0]
     res = compactor.run_compact(cmd_arg, cwd=args.cwd, max_errors=args.max_errors, tail_lines=args.tail_lines, host=args.host)
+    knowledge_store.log_exchange("run_compact", " ".join(command), res["output"], root=args.cwd or ".", host=args.host)
     print(res["output"])
     return int(res["exit_code"])
 
 
 def cmd_map(args: argparse.Namespace) -> int:
-    print(repo_map.build_repo_map(args.root, max_files=args.max_files, host=args.host))
+    out = repo_map.build_repo_map(args.root, max_files=args.max_files, host=args.host)
+    knowledge_store.log_exchange("repo_map", str(args.root), out, root=args.root, host=args.host)
+    print(out)
     return 0
 
 
 def cmd_slice(args: argparse.Namespace) -> int:
-    print(slice_cache.read_slice(args.path, args.start, args.end, force=args.force, host=args.host))
+    out = slice_cache.read_slice(args.path, args.start, args.end, force=args.force, host=args.host)
+    knowledge_store.log_exchange("read_slice", f"{args.path}:{args.start}-{args.end}", out, root=".", host=args.host)
+    print(out)
     return 0
 
 
@@ -86,7 +91,15 @@ def cmd_local(args: argparse.Namespace) -> int:
         backend=args.backend,
         host=args.host,
     )
-    print(f"[route={res['route']}]\n{res['result']}")
+    out = f"[route={res['route']}]\n{res['result']}"
+    knowledge_store.log_exchange(
+        "local_worker",
+        json.dumps({"task": args.task, "file": args.file, "backend": args.backend}, ensure_ascii=False),
+        out,
+        root=".",
+        host=args.host,
+    )
+    print(out)
     return 0
 
 
@@ -111,7 +124,9 @@ def cmd_ui(args: argparse.Namespace) -> int:
 def cmd_kb(args: argparse.Namespace) -> int:
     act = args.kb_action
     if act == "brief":
-        print(knowledge_store.kb_brief(args.root, max_chars=args.max_chars, scope=args.scope, host=args.host, require_confirm=not args.skip_confirm))
+        out = knowledge_store.kb_brief(args.root, max_chars=args.max_chars, scope=args.scope, host=args.host, require_confirm=not args.skip_confirm)
+        knowledge_store.log_exchange("kb_brief", json.dumps({"scope": args.scope, "max_chars": args.max_chars}), out, root=args.root, scope="global" if args.scope == "global" else "repo", host=args.host)
+        print(out)
         return 0
     if act == "check":
         st = knowledge_store.kb_status(args.root, scope=args.scope, session_id=args.session, host=args.host)
@@ -155,23 +170,43 @@ def cmd_kb(args: argparse.Namespace) -> int:
             scope=args.scope,
             host=args.host,
         )
-        print(f"{res['action'].upper()} [{res['scope']}] {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}")
+        out = f"{res['action'].upper()} [{res['scope']}] {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}"
+        knowledge_store.log_exchange(
+            "kb_save",
+            json.dumps({"key": args.key, "summary": args.summary, "scope": args.scope, "kind": args.kind}, ensure_ascii=False),
+            out,
+            root=args.root,
+            scope=args.scope,
+            host=args.host,
+        )
+        print(out)
         return 0
     if act == "recall":
-        print(
-            knowledge_store.kb_recall(
-                query=args.query,
-                topic=args.topic,
-                kind=args.kind,
-                max_items=args.max_items,
-                root=args.root,
-                scope=args.scope,
-                host=args.host,
-            )
+        out = knowledge_store.kb_recall(
+            query=args.query,
+            topic=args.topic,
+            kind=args.kind,
+            max_items=args.max_items,
+            root=args.root,
+            scope=args.scope,
+            host=args.host,
         )
+        knowledge_store.log_exchange("kb_recall", json.dumps({"query": args.query, "topic": args.topic, "kind": args.kind, "scope": args.scope}, ensure_ascii=False), out, root=args.root, scope="global" if args.scope == "global" else "repo", host=args.host)
+        print(out)
         return 0
     if act == "export":
-        print(knowledge_store.kb_export(root=args.root, scope=args.scope, max_chars=args.max_chars, host=args.host))
+        out = knowledge_store.kb_export(root=args.root, scope=args.scope, max_chars=args.max_chars, host=args.host)
+        knowledge_store.log_exchange("kb_export", json.dumps({"scope": args.scope, "max_chars": args.max_chars}), out, root=args.root, scope="global" if args.scope == "global" else "repo", host=args.host)
+        print(out)
+        return 0
+    if act == "log":
+        rows = knowledge_store.get_query_log(root=args.root, scope=args.scope, limit=args.limit)
+        if not rows:
+            print(f"No auto-persisted query_log rows yet (scope={args.scope}).")
+            return 0
+        for r in rows:
+            q_one = (r["query_text"] or "").replace("\n", " ")[:120]
+            print(f"[{r['id']}] {r['ts']} {r['host']}/{r['tool']} ({r['raw_est_tokens']}->{r['sent_est_tokens']} tok) q={q_one}")
         return 0
     if act == "bootstrap":
         res = knowledge_store.kb_bootstrap(
@@ -346,6 +381,13 @@ def main() -> None:
     kb_d.add_argument("--root", default=".")
     kb_d.add_argument("--host", default="cli")
     kb_d.set_defaults(func=cmd_kb)
+
+    kb_l = ksub.add_parser("log", help="Inspect auto-persisted query_log rows in SQLite")
+    kb_l.add_argument("--scope", choices=["repo", "global"], default="repo")
+    kb_l.add_argument("--limit", type=int, default=25)
+    kb_l.add_argument("--root", default=".")
+    kb_l.add_argument("--host", default="cli")
+    kb_l.set_defaults(func=cmd_kb)
 
     ph = sub.add_parser("handoff", help="Create a <= 40-line HANDOFF.md checkpoint")
     ph.add_argument("--out", default="HANDOFF.md")

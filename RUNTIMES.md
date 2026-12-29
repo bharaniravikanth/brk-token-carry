@@ -4,7 +4,7 @@ All six runtimes expose the same **11 core MCP tools** (including `kb_confirm`) 
 
 You can pick one runtime for everything, or mix them across editors — they read and write the exact same SQLite databases and logs.
 
-*(How SQLite stays zero-dependency: Python uses built-in `sqlite3`, Node.js uses built-in `node:sqlite`, and Java/Go/Rust/Ruby shell out to the system `sqlite3` binary with hex-encoded SQL strings so quotes and Unicode never break.)*
+*(How SQLite stays zero-dependency: Python uses built-in `sqlite3`, Node.js uses built-in `node:sqlite`, and Java/Go/Rust/Ruby shell out to the system `sqlite3` binary with hex-encoded SQL strings so quotes and Unicode never break. Schema v4 adds `query_log`, which auto-persists every query & result with secret redaction — set `BRK_TOKEN_CARRY_AUTO_PERSIST=0` to turn it off.)*
 
 ## 1. Which one should you pick?
 
@@ -210,7 +210,7 @@ If you prefer editing your config by hand, replace `/ABS/PATH/TO/brk-token-carry
 | **Gemini CLI** | `~/.gemini/settings.json` | `.gemini/settings.json` | `mcpServers` | — |
 | **Antigravity** | `~/.gemini/config/mcp_config.json` | `.agents/mcp.gemini.example.json` | `mcpServers` | — |
 | **GitHub Copilot (VS Code)** | `~/Library/Application Support/Code/User/mcp.json` *(macOS)* / `~/.config/Code/User/mcp.json` *(Linux)* / `%APPDATA%\Code\User\mcp.json` *(Win)* | `.vscode/mcp.json` | `servers` | `"type": "stdio"` |
-| **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` | `"disabled": false`, `"autoApprove": ["kb_brief","kb_recall","kb_export","repo_map","read_slice","get_stats"]` |
+| **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` | `"disabled": false`, `"autoApprove": ["kb_brief","kb_confirm","kb_save","kb_recall","kb_export","repo_map","read_slice","session_metrics","get_stats"]` |
 
 ## 6. Installing the skill file
 

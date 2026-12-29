@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS entries (
 CREATE TABLE IF NOT EXISTS session_confirmations (
     session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS query_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL, session_id TEXT NOT NULL, host TEXT NOT NULL,
+    tool TEXT NOT NULL, query_text TEXT NOT NULL, result_text TEXT NOT NULL,
+    raw_est_tokens INTEGER NOT NULL DEFAULT 0, sent_est_tokens INTEGER NOT NULL DEFAULT 0
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
 CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
     INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
@@ -36,10 +42,68 @@ CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
     INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
     INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
 END;
-INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','3');
+INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','4');
 INSERT OR IGNORE INTO meta(k,v) VALUES('total_origin_tokens_invested','0');
 INSERT OR IGNORE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0');
 "#;
+
+pub fn auto_persist_enabled() -> bool {
+    match env::var("BRK_TOKEN_CARRY_AUTO_PERSIST") {
+        Ok(v) => !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "no" | "off"),
+        Err(_) => true,
+    }
+}
+
+fn redact_text(s: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(s.len().min(max_chars + 16));
+    let mut tok = String::new();
+    let mut redact_next = false;
+    let flush = |tok: &mut String, out: &mut String, redact_next: &mut bool| {
+        if tok.is_empty() { return; }
+        let low = tok.to_lowercase();
+        let is_pref = tok.starts_with("sk-") || tok.starts_with("AIza") || tok.starts_with("ghp_")
+            || tok.starts_with("github_pat_") || (tok.starts_with("xox") && tok.len() >= 20);
+        if (is_pref && tok.len() >= 19) || (*redact_next && tok.len() >= 16) {
+            out.push_str("[REDACTED]");
+        } else if low == "bearer" || low == "api_key" || low == "api-key" || low == "apikey" {
+            out.push_str(tok);
+            *redact_next = true;
+            tok.clear();
+            return;
+        } else {
+            out.push_str(tok);
+        }
+        *redact_next = false;
+        tok.clear();
+    };
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' {
+            tok.push(c);
+        } else {
+            flush(&mut tok, &mut out, &mut redact_next);
+            out.push(c);
+            if matches!(c, '\n' | ',' | '}' | ';') { redact_next = false; }
+        }
+    }
+    flush(&mut tok, &mut out, &mut redact_next);
+    if out.chars().count() <= max_chars { out } else { format!("{}\n...[truncated]", out.chars().take(max_chars).collect::<String>()) }
+}
+
+pub fn log_exchange(tool: &str, query_text: &str, result_text: &str, root: &str, scope: &str, host: &str) {
+    if !auto_persist_enabled() { return; }
+    let sc = if scope == "global" { "global" } else { "repo" };
+    let base = fs::canonicalize(if root.is_empty() { "." } else { root }).unwrap_or_else(|_| PathBuf::from(root));
+    let db = kb_path(&base, sc);
+    if ensure_db(&db).is_err() { return; }
+    let now = now_iso();
+    let sql = format!(
+        "INSERT INTO query_log(ts,session_id,host,tool,query_text,result_text,raw_est_tokens,sent_est_tokens) VALUES({},{},{},{},{},{},{},{}); INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at',{});",
+        sql_text(&now), sql_text(&active_sid(host)), sql_text(&host_tag(host)), sql_text(tool),
+        sql_text(&redact_text(query_text, 2000)), sql_text(&redact_text(result_text, 4000)),
+        estimate_tokens(query_text), estimate_tokens(result_text), sql_text(&now)
+    );
+    let _ = run_sql(&db, &sql, false);
+}
 
 fn kb_path(base: &Path, scope: &str) -> PathBuf {
     if scope == "global" { state_dir().join("global_kb.db") } else { base.join(".brk-token-carry").join("kb.db") }
@@ -195,7 +259,8 @@ pub fn kb_confirm(keep: bool, scope: &str, root: &str, host: &str) -> String {
         let db = kb_path(&base, s);
         if !db.exists() { continue; }
         deleted += query_rows(&db, "SELECT id FROM entries;").len();
-        let _ = run_sql(&db, &format!("DELETE FROM entries; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES({},{},'clean',{}); VACUUM;", sql_text(&sid), sql_text(s), sql_text(&now_iso())), false);
+        deleted += query_rows(&db, "SELECT COUNT(*) AS c FROM query_log;").first().map(|r| r.i64_or("c", 0).max(0) as usize).unwrap_or(0);
+        let _ = run_sql(&db, &format!("DELETE FROM entries; DELETE FROM query_log; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES({},{},'clean',{}); VACUUM;", sql_text(&sid), sql_text(s), sql_text(&now_iso())), false);
     }
     format!("CLEANED [session={sid} | scope={sc} | deleted={deleted} entries]")
 }

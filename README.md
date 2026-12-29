@@ -108,12 +108,13 @@ Everything lives locally in two folders: `<your-repo>/.brk-token-carry/` (projec
 Knowledge sits inside **SQLite (`kb.db` + `global_kb.db`, WAL mode + FTS5 search)**. I picked SQLite because Python (`sqlite3`), Node.js (`node:sqlite`), and the system `sqlite3` CLI all read the exact same `.db` file without extra drivers, and keyword BM25 search doesn't tie your notes to one model's embedding format. Any older `kb.json` / `global_kb.json` imports automatically once.
 
 Tables inside each `.db` file:
-- `meta` — `schema_version` (`3`), `total_origin_tokens_invested`, `total_carry_forward_tokens_saved`, `migrated_from_json`.
+- `meta` — `schema_version` (`4`), `total_origin_tokens_invested`, `total_carry_forward_tokens_saved`, `migrated_from_json`.
 - `entries` — `id`, `key`, `scope`, `topic`, `kind`, `summary`, `source_files_json`, `file_hashes_json`, `created_by_host`, `updated_by_host`, `updated_at`, `hits`, `tokens_burnt_origin`, `tokens_saved_total`.
 - `entries_fts` — FTS5 virtual table kept in sync via insert/update/delete triggers for BM25 ranking in `kb_recall`.
 - `session_confirmations` — stores each `session_id`'s answer (`keep` or `clean`) to **"Continue with saved knowledge?"**.
+- `query_log` — automatically records every tool query and result (secrets redacted, truncated to 2,000 / 4,000 chars) whenever `brk-token-carry` is active — no save permission prompt needed. Set `BRK_TOKEN_CARRY_AUTO_PERSIST=0` to turn it off.
 
-There are no secrets in `kb.db`. When a new session starts and saved notes exist, `kb_brief` returns **`CONFIRM_REQUIRED`** instead of dumping old notes until the user chooses **Yes** (`kb_confirm(keep=true)`) or **No** (`kb_confirm(keep=false, scope="repo")` — deletes rows and runs `VACUUM`; pass `scope="both"` to wipe global notes too). In the Comfy Token Board UI, the same confirmation appears as an in-page banner/modal.
+Saving never asks for permission. Reading saved notes in a **new** session still triggers **`CONFIRM_REQUIRED`** so you stay in control: choose **Yes** (`kb_confirm(keep=true)`) to load them, or **No** (`kb_confirm(keep=false, scope="repo")`) to wipe both `entries` and `query_log` and run `VACUUM` (pass `scope="both"` to wipe global notes too). In the Comfy Token Board UI, the same confirmation appears as an in-page banner/modal.
 
 ### `~/.brk-token-carry/slice_cache.json`
 ```json
@@ -211,7 +212,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 - **Files:** `runtimes/java/src/brktokencarry/`
   - `Json.java` — tiny zero-dependency RFC 8259 parser/pretty-printer (Java's stdlib doesn't ship JSON).
   - `Core.java` — `repo_map` (with dedicated Spring annotation regexes like `@RestController`, `@GetMapping`, `@Service`), `read_slice` (`MessageDigest`), `run_compact` (`ProcessBuilder` + JDK/Spring reflection frame filter), `telemetry.jsonl`.
-  - `KnowledgeStore.java` — SQLite schema v3 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm`) via system `sqlite3` CLI with hex-escaped SQL literals.
+  - `KnowledgeStore.java` — SQLite schema v4 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm` + `query_log`) via system `sqlite3` CLI with hex-escaped SQL literals.
   - `LocalWorker.java` — built-in `java.net.http.HttpClient` with TLS.
   - `McpServer.java` — stdio JSON-RPC 2.0 loop.
   - `BrkTokenCarry.java` — CLI dispatcher.
@@ -250,7 +251,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 - **Files:** `runtimes/go/` (`go.mod` has zero `require` lines)
   - `cmd/brk-token-carry/main.go` — stdio MCP server + CLI flag parser.
   - `internal/core/core.go` — `repo_map`, `read_slice` (`crypto/sha256`), `run_compact` (`os/exec`), `telemetry.jsonl`.
-  - `internal/core/kb.go` — SQLite schema v3 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm`) via system `sqlite3` CLI with hex-escaped SQL literals.
+  - `internal/core/kb.go` — SQLite schema v4 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm` + `query_log`) via system `sqlite3` CLI with hex-escaped SQL literals.
   - `internal/core/worker.go` — `net/http` + `crypto/tls` worker router.
 - **Build:**
   ```bash
@@ -286,7 +287,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   - `src/json.rs` — zero-crate RFC 8259 parser/serializer.
   - `src/sha256.rs` — 60-line pure FIPS 180-4 SHA-256.
   - `src/core.rs` — `repo_map`, `read_slice`, `run_compact`, `telemetry.jsonl`.
-  - `src/kb.rs` — SQLite schema v3 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm`) via system `sqlite3` CLI with hex-escaped SQL literals.
+  - `src/kb.rs` — SQLite schema v4 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm` + `query_log`) via system `sqlite3` CLI with hex-escaped SQL literals.
   - `src/worker.rs` — pure `std::net::TcpStream` HTTP client for local Ollama / local servers, plus OS `curl` subprocess for `https://` APIs (because Rust's `std` doesn't bundle TLS).
   - `src/main.rs` — stdio MCP loop + CLI.
 - **Build (offline, ~5 seconds):**
@@ -500,6 +501,7 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.db`, `slice_cache.json`, `telemetry.jsonl`, `ui_budget.json`, and `logs/` |
+| `BRK_TOKEN_CARRY_AUTO_PERSIST` | `1` | Auto-save every query & result into SQLite `query_log` with secret redaction (`0`/`false`/`no`/`off` disables) |
 | `BRK_TOKEN_CARRY_HOST` | `cli` *(or `<rt>-cli`)* | Host tag written into telemetry |
 | `BRK_TOKEN_CARRY_SESSION` | `<host>-<YYYYMMDD>` | Optional explicit session ID to group calls in the Token Board UI |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |

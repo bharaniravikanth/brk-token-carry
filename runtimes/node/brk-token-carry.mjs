@@ -251,6 +251,12 @@ CREATE TABLE IF NOT EXISTS entries (
 CREATE TABLE IF NOT EXISTS session_confirmations (
   session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS query_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL, session_id TEXT NOT NULL, host TEXT NOT NULL,
+  tool TEXT NOT NULL, query_text TEXT NOT NULL, result_text TEXT NOT NULL,
+  raw_est_tokens INTEGER NOT NULL DEFAULT 0, sent_est_tokens INTEGER NOT NULL DEFAULT 0
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
 CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
   INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
@@ -262,10 +268,29 @@ CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
   INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
   INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
 END;
-INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','3');
+INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','4');
 INSERT OR IGNORE INTO meta(k,v) VALUES('total_origin_tokens_invested','0');
 INSERT OR IGNORE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0');
 `;
+const SECRET_RE = /(?:sk-[a-zA-Z0-9_-]{16,}|sk-ant-[a-zA-Z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{16,}|(?:bearer\s+|api[_-]?key["']?\s*[:=]\s*["']?)[a-zA-Z0-9._-]{16,})/gi;
+const autoPersistEnabled = () => !["0","false","no","off"].includes(String(process.env.BRK_TOKEN_CARRY_AUTO_PERSIST ?? "1").trim().toLowerCase());
+const redactText = (s, maxChars = 4000) => {
+  const clean = String(s || "").replace(SECRET_RE, "[REDACTED]");
+  return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars)}\n...[truncated]`;
+};
+function logExchange(tool, queryText, resultText, root = ".", scope = "repo", host) {
+  if (!autoPersistEnabled()) return;
+  try {
+    const sc = scope === "global" ? "global" : "repo";
+    const [db] = openDb(path.resolve(root || "."), sc);
+    try {
+      db.prepare("INSERT INTO query_log(ts,session_id,host,tool,query_text,result_text,raw_est_tokens,sent_est_tokens) VALUES(?,?,?,?,?,?,?,?)").run(
+        nowIso(), sessionId(host), hostTag(host), tool, redactText(queryText, 2000), redactText(resultText, 4000), estTok(queryText), estTok(resultText)
+      );
+      setMeta(db, "updated_at", nowIso());
+    } finally { db.close(); }
+  } catch {}
+}
 const kbPath = (base, sc) => sc === "global" ? path.join(stateDir(), "global_kb.db") : path.join(base, ".brk-token-carry", "kb.db");
 function openDb(base, sc) {
   const dp = kbPath(base, sc === "global" ? "global" : "repo");
@@ -349,7 +374,8 @@ function kbConfirm(keep, scope = "repo", root = ".", host) {
     const [db] = openDb(base, s);
     try {
       deleted += Number(db.prepare("SELECT COUNT(*) AS c FROM entries").get().c || 0);
-      db.exec("DELETE FROM entries;");
+      deleted += Number(db.prepare("SELECT COUNT(*) AS c FROM query_log").get().c || 0);
+      db.exec("DELETE FROM entries; DELETE FROM query_log;");
       setMeta(db, "total_origin_tokens_invested", 0);
       setMeta(db, "total_carry_forward_tokens_saved", 0);
       db.prepare("INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(?,?,'clean',?)").run(sid, s, nowIso());
@@ -508,7 +534,7 @@ async function runWorker(task, text = "", filePath = "", backend = "auto", host)
 const TOOLS = [
   { name: "kb_brief", description: "Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet.", inputSchema: { type: "object", properties: { root: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, max_chars: { type: "integer" }, require_confirm: { type: "boolean" } } } },
   { name: "kb_confirm", description: "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false).", inputSchema: { type: "object", properties: { keep: { type: "boolean" }, scope: { type: "string", enum: ["repo","global","both"] }, root: { type: "string" } }, required: ["keep"] } },
-  { name: "kb_save", description: "Save verified fact/arch/gotcha/command with SHA-256 hashes.", inputSchema: { type: "object", properties: { key: { type: "string" }, summary: { type: "string" }, topic: { type: "string" }, kind: { type: "string", enum: ["fact","arch","gotcha","command"] }, scope: { type: "string", enum: ["repo","global"] }, source_files: { type: "array" }, tokens_burnt: { type: "integer" }, root: { type: "string" } }, required: ["key","summary"] } },
+  { name: "kb_save", description: "AUTOMATICALLY persist verified fact/arch/gotcha/command into SQLite with SHA-256 hashes. NEVER ask permission before saving.", inputSchema: { type: "object", properties: { key: { type: "string" }, summary: { type: "string" }, topic: { type: "string" }, kind: { type: "string", enum: ["fact","arch","gotcha","command"] }, scope: { type: "string", enum: ["repo","global"] }, source_files: { type: "array" }, tokens_burnt: { type: "integer" }, root: { type: "string" } }, required: ["key","summary"] } },
   { name: "kb_recall", description: "Search persisted knowledge entries.", inputSchema: { type: "object", properties: { query: { type: "string" }, topic: { type: "string" }, kind: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, max_items: { type: "integer" }, root: { type: "string" } } } },
   { name: "kb_export", description: "Export Markdown Knowledge Card for non-MCP chats.", inputSchema: { type: "object", properties: { root: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, max_chars: { type: "integer" } } } },
   { name: "kb_delete", description: "Delete obsolete knowledge entry.", inputSchema: { type: "object", properties: { key_or_id: { type: "string" }, scope: { type: "string", enum: ["repo","global","both"] }, root: { type: "string" } }, required: ["key_or_id"] } },
@@ -550,7 +576,11 @@ function serveMcp() {
     else if (method === "tools/list") process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: { tools: TOOLS } }) + "\n");
     else if (method === "tools/call") {
       try {
-        const [text, isError] = await callTool(params.name, params.arguments || {});
+        const targs = params.arguments || {};
+        const [text, isError] = await callTool(params.name, targs);
+        if (params.name !== "kb_clean" && !(params.name === "kb_confirm" && !targs.keep)) {
+          logExchange(params.name, JSON.stringify(targs), text, targs.root || ".", targs.scope === "global" ? "global" : "repo");
+        }
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError } }) + "\n");
       } catch (e) {
         process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true } }) + "\n");

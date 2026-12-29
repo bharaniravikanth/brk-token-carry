@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS entries (
 CREATE TABLE IF NOT EXISTS session_confirmations (
 	session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS query_log (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts TEXT NOT NULL, session_id TEXT NOT NULL, host TEXT NOT NULL,
+	tool TEXT NOT NULL, query_text TEXT NOT NULL, result_text TEXT NOT NULL,
+	raw_est_tokens INTEGER NOT NULL DEFAULT 0, sent_est_tokens INTEGER NOT NULL DEFAULT 0
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
 CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
 	INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
@@ -41,17 +47,54 @@ CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
 	INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
 	INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
 END;
-INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','3');
+INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','4');
 INSERT OR IGNORE INTO meta(k,v) VALUES('total_origin_tokens_invested','0');
 INSERT OR IGNORE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0');
 `
 
 var (
+	secretRe  = regexp.MustCompile(`(?i)(?:sk-[a-zA-Z0-9_-]{16,}|sk-ant-[a-zA-Z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{16,}|(?:bearer\s+|api[_-]?key["']?\s*[:=]\s*["']?)[a-zA-Z0-9._-]{16,})`)
 	keySlugRe = regexp.MustCompile(`[^a-z0-9._:-]+`)
 	wsRe      = regexp.MustCompile(`\s+`)
 	validKind = map[string]bool{"fact": true, "arch": true, "gotcha": true, "command": true}
 	kindRank  = map[string]int{"arch": 0, "command": 1, "gotcha": 2, "fact": 3}
 )
+
+func AutoPersistEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("BRK_TOKEN_CARRY_AUTO_PERSIST")))
+	if v == "" {
+		return true
+	}
+	return v != "0" && v != "false" && v != "no" && v != "off"
+}
+
+func redactText(s string, maxChars int) string {
+	clean := secretRe.ReplaceAllString(s, "[REDACTED]")
+	if len(clean) <= maxChars {
+		return clean
+	}
+	return clean[:maxChars] + "\n...[truncated]"
+}
+
+func LogExchange(tool, queryText, resultText, root, scope, host string) {
+	if !AutoPersistEnabled() {
+		return
+	}
+	if scope != "global" {
+		scope = "repo"
+	}
+	base, _ := filepath.Abs(root)
+	db := KBPath(base, scope)
+	if err := ensureDB(db); err != nil {
+		return
+	}
+	now := NowISO()
+	sql := fmt.Sprintf("INSERT INTO query_log(ts,session_id,host,tool,query_text,result_text,raw_est_tokens,sent_est_tokens) VALUES(%s,%s,%s,%s,%s,%s,%d,%d); INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at',%s);",
+		sqlText(now), sqlText(activeSID(host)), sqlText(HostTag(host)), sqlText(tool),
+		sqlText(redactText(queryText, 2000)), sqlText(redactText(resultText, 4000)),
+		EstimateTokens(queryText), EstimateTokens(resultText), sqlText(now))
+	_, _ = runSQL(db, sql, false)
+}
 
 type KBEntry struct {
 	ID                string `json:"id"`
@@ -302,7 +345,15 @@ func KBConfirm(keep bool, scope, root, host string) string {
 			continue
 		}
 		deleted += len(queryEntries(db, "SELECT id FROM entries;"))
-		_, _ = runSQL(db, fmt.Sprintf("DELETE FROM entries; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(%s,%s,'clean',%s); VACUUM;", sqlText(sid), sqlText(s), sqlText(NowISO())), false)
+		qRaw, _ := runSQL(db, "SELECT COUNT(*) AS c FROM query_log;", true)
+		var qArr []struct{ C int `json:"c"` }
+		if strings.Contains(qRaw, "[") {
+			_ = json.Unmarshal([]byte(qRaw[strings.IndexByte(qRaw, '['):]), &qArr)
+			if len(qArr) > 0 {
+				deleted += qArr[0].C
+			}
+		}
+		_, _ = runSQL(db, fmt.Sprintf("DELETE FROM entries; DELETE FROM query_log; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(%s,%s,'clean',%s); VACUUM;", sqlText(sid), sqlText(s), sqlText(NowISO())), false)
 	}
 	return fmt.Sprintf("CLEANED [session=%s | scope=%s | deleted=%d entries]", sid, scope, deleted)
 }

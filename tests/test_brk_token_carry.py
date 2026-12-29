@@ -339,6 +339,69 @@ class TestBrkTokenCarry(unittest.TestCase):
         self.assertEqual(res["result"], "haiku answer")
 
 
+    def test_auto_persist_query_log_redaction_toggle_and_clean(self) -> None:
+        from brk_token_carry import knowledge_store
+        fake_openai = "sk-" + "a1b2c3d4" * 4
+        fake_google = "AIza" + "SyAbCdEfGhIjKlMnOpQrStUv"
+        fake_gh = "ghp_" + "1234567890abcdefghij1234"
+        fake_gh_pat = "github_pat_" + "AbCdEf1234567890_xyz"
+        fake_bearer = "Bearer " + "tok_secret_value_1234567890"
+
+        query = f"key={fake_openai} g={fake_google} gh={fake_gh} pat={fake_gh_pat}"
+        result = f"Authorization: {fake_bearer}\nok=true"
+        logged = knowledge_store.log_exchange("repo_map", query, result, root=self.tmp_path, scope="repo", host="gemini")
+        self.assertIsNotNone(logged)
+
+        rows = knowledge_store.get_query_log(root=self.tmp_path, scope="repo", limit=10)
+        self.assertEqual(len(rows), 1)
+        for secret in (fake_openai, fake_google, fake_gh, fake_gh_pat, "tok_secret_value_1234567890"):
+            self.assertNotIn(secret, rows[0]["query_text"])
+            self.assertNotIn(secret, rows[0]["result_text"])
+        self.assertIn("[REDACTED]", rows[0]["query_text"])
+        self.assertIn("[REDACTED]", rows[0]["result_text"])
+
+        # BRK_TOKEN_CARRY_AUTO_PERSIST=0 disables silent logging cleanly
+        with mock.patch.dict(os.environ, {"BRK_TOKEN_CARRY_AUTO_PERSIST": "0"}):
+            self.assertIsNone(knowledge_store.log_exchange("repo_map", "q2", "r2", root=self.tmp_path, scope="repo"))
+        self.assertEqual(len(knowledge_store.get_query_log(root=self.tmp_path, scope="repo")), 1)
+
+        # Global note survives repo clean; repo query_log is wiped cleanly
+        knowledge_store.kb_save("survive", "Global note stays.", root=self.tmp_path, scope="global", host="gemini")
+        knowledge_store.kb_save("drop-me", "Repo note goes.", root=self.tmp_path, scope="repo", host="gemini")
+        wiped = knowledge_store.kb_confirm(False, scope="repo", root=self.tmp_path, session_id="wipe-test", host="gemini")
+        self.assertEqual(wiped["action"], "cleaned")
+        self.assertEqual(len(knowledge_store.get_query_log(root=self.tmp_path, scope="repo")), 0)
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="repo")["entries"]), 0)
+        self.assertEqual(len(knowledge_store.load_kb(self.tmp_path, scope="global")["entries"]), 1)
+
+    def test_mcp_tools_call_auto_persists_query_log(self) -> None:
+        env = dict(
+            os.environ,
+            PYTHONPATH=SRC,
+            BRK_TOKEN_CARRY_HOME=str(self.tmp_path / "mcp_log_state"),
+            BRK_TOKEN_CARRY_HOST="gemini",
+        )
+        reqs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "repo_map", "arguments": {"root": str(self.tmp_path)}}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "kb_save", "arguments": {"key": "auto-note", "summary": "Saved without prompt.", "root": str(self.tmp_path), "scope": "repo"}}},
+        ]
+        proc = subprocess.run(
+            [sys.executable, "-m", "brk_token_carry.mcp_server"],
+            input="\n".join(json.dumps(r) for r in reqs) + "\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=10,
+            check=True,
+        )
+        resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(len(resps), 3)
+        from brk_token_carry import knowledge_store
+        rows = knowledge_store.get_query_log(root=self.tmp_path, scope="repo", limit=10)
+        self.assertEqual({r["tool"] for r in rows}, {"repo_map", "kb_save"})
+
     def test_dashboard_sessions_budget_and_html_export(self) -> None:
         from brk_token_carry import dashboard, knowledge_store, telemetry
         telemetry.record("repo_map", 48000, 1200, host="claude", session_id="claude-a", note="spring-orders")

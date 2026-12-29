@@ -62,9 +62,14 @@ Your notes live in two **SQLite (`WAL + FTS5`)** files so every editor and runti
 - **`repo`** (`.brk-token-carry/kb.db`) — facts about the current codebase.
 - **`global`** (`~/.brk-token-carry/global_kb.db`) — habits and standards carried into every repo and editor.
 
-Legacy `kb.json` / `global_kb.json` files migrate into SQLite automatically once. On every **new session**, `kb_brief` asks before loading saved data (`CONFIRM_REQUIRED`), and the Comfy Token Board shows an in-page **Yes, Keep & Use / No, Clean DB** bar. Answering **No** wipes and `VACUUM`s the repo DB by default (add `--scope both` or check *Also clear global notes* to clear global rules too).
+Legacy `kb.json` / `global_kb.json` files migrate into SQLite automatically once. Once installed, **saving never asks for permission**: `kb_save` writes straight to SQLite, and every tool query/result is automatically recorded in the `query_log` table with secrets redacted (`BRK_TOKEN_CARRY_AUTO_PERSIST=0` turns logging off).
+
+On every **new session**, `kb_brief` still asks before *loading* saved data (`CONFIRM_REQUIRED`), and the Comfy Token Board shows an in-page **Yes, Keep & Use / No, Clean DB** bar. Answering **No** wipes `entries` and `query_log` and runs `VACUUM` on the repo DB by default (add `--scope both` or check *Also clear global notes* to clear global rules too).
 
 ```bash
+# Inspect auto-persisted query/result history
+brk-token-carry kb log --root /path/to/repo --limit 25
+
 # Interactive terminal confirmation prompt for the current session
 brk-token-carry kb check --root /path/to/repo
 
@@ -167,6 +172,7 @@ When a thread gets bloated, fill out the short `HANDOFF.md` and start a fresh ch
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `BRK_TOKEN_CARRY_HOME` | `~/.brk-token-carry` | Folder for `global_kb.db`, `telemetry.jsonl`, `slice_cache.json`, and `logs/` |
+| `BRK_TOKEN_CARRY_AUTO_PERSIST` | `1` | Auto-persist every query & result into SQLite `query_log` with secret redaction (`0` disables) |
 | `BRK_TOKEN_CARRY_HOST` | `cli` | Host label logged in telemetry |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | Local Ollama URL |
 | `BRK_TOKEN_CARRY_OLLAMA_MODEL` | `qwen2.5:7b` | Ollama model name |

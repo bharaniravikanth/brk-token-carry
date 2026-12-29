@@ -55,7 +55,7 @@ animation-toolkits/
 
 CORE_RULES = """# brk-token-carry Core Rules (keep <= 40 lines to save prompt tokens every turn)
 1. START EVERY SESSION by calling `kb_brief`. If it returns `CONFIRM_REQUIRED`, ASK the user whether to continue with saved SQLite knowledge, then call `kb_confirm(keep=true)` or `kb_confirm(keep=false, scope="repo")`.
-2. Persist verified facts, commands, arch notes & gotchas via `kb_save` (`scope="global"` for cross-repo facts).
+2. AUTOMATICALLY persist verified facts, commands, arch notes & gotchas via `kb_save` (`scope="global"` for cross-repo facts) — NEVER ask permission before saving. Every tool query & result is auto-saved (secrets redacted) to SQLite `query_log` when active (`BRK_TOKEN_CARRY_AUTO_PERSIST=0` disables it).
 3. Only re-read files flagged `[STALE]` by `kb_brief`/`kb_recall`; call `repo_map` before reading unfamiliar dirs.
 4. Call `read_slice(path, start, end)` instead of dumping full files; skip `UNCHANGED` cached slices.
 5. Wrap noisy builds/tests (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`.
@@ -88,7 +88,7 @@ description: >-
 Keep context small and don't re-learn the same codebase twice.
 
 1. Call `kb_brief(scope="both")` first. If it returns `CONFIRM_REQUIRED`, ask the user if they want to continue with saved SQLite knowledge, then call `kb_confirm(keep=true)` to load it or `kb_confirm(keep=false, scope="repo")` to clean the DB (`scope="both"` wipes global notes too). Once confirmed, trust `[FRESH]` lines; only re-read files listed under `[STALE]`.
-2. When you work out a non-obvious command, endpoint, or gotcha, save a short note via `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)`.
+2. **Auto-persist without prompting:** Whenever you work out a non-obvious command, endpoint, or gotcha, call `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)` immediately — never ask permission before saving to SQLite. Every tool query and result is also automatically saved to the `query_log` table (secrets redacted, truncated to 2,000/4,000 chars) whenever `BRK_TOKEN_CARRY_AUTO_PERSIST` is enabled (default `1`; set `0` to turn it off).
 3. For web chats without MCP support, run `kb_export(scope="both")` and paste the short Markdown card.
 4. Keep `.claudeignore`, `.geminiignore`, `.copilotignore`, and `.kiroignore` blocking binaries, media, `target/`, `build/`, `node_modules/`, and `.env*`.
 5. Run `repo_map(root)` before opening unfamiliar folders (24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, C/C++).
@@ -98,7 +98,7 @@ Keep context small and don't re-learn the same codebase twice.
 9. Run `session_metrics` for per-session Available / Burnt / Saved totals, or run `brk-token-carry ui` for the Comfy-style token board.
 10. Run `get_stats()` to check rough cumulative savings across hosts and runtimes.
 
-All 6 runtimes (Python, Java 21, Go, Rust, Node.js, Ruby) share the same 11 core tools (12 on Python/Node/Ruby) and SQLite databases (`kb.db` + `global_kb.db`).
+All 6 runtimes (Python, Java 21, Go, Rust, Node.js, Ruby) share the same 11 core tools (12 on Python/Node/Ruby) and SQLite schema v4 databases (`kb.db` + `global_kb.db`).
 """
 
 HANDOFF_STEERING = """---
@@ -319,7 +319,7 @@ def init_workspace(
                 "brk-token-carry": {
                     **_mcp_entry("kiro", rt, python_exe, src_path),
                     "disabled": False,
-                    "autoApprove": ["kb_brief", "kb_recall", "kb_export", "repo_map", "read_slice", "get_stats"],
+                    "autoApprove": ["kb_brief", "kb_confirm", "kb_save", "kb_recall", "kb_export", "repo_map", "read_slice", "session_metrics", "get_stats"],
                 }
             }
         }
@@ -398,7 +398,7 @@ def install_global(
         kiro_cfg = {
             **entry,
             "disabled": False,
-            "autoApprove": ["kb_brief", "kb_recall", "kb_export", "repo_map", "read_slice", "get_stats"],
+            "autoApprove": ["kb_brief", "kb_confirm", "kb_save", "kb_recall", "kb_export", "repo_map", "read_slice", "session_metrics", "get_stats"],
         }
         _merge_json_server(
             home / ".kiro" / "settings" / "mcp.json", "mcpServers", "brk-token-carry",

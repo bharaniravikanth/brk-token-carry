@@ -31,7 +31,22 @@ DB_REL_PATH = Path(".brk-token-carry") / "kb.db"
 LEGACY_JSON_REL_PATH = Path(".brk-token-carry") / "kb.json"
 VALID_KINDS = ("fact", "arch", "gotcha", "command")
 VALID_SCOPES = ("repo", "global", "both")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+_SECRET_RE = re.compile(
+    r"(?i)(?:sk-[a-zA-Z0-9_-]{16,}|sk-ant-[a-zA-Z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|"
+    r"ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{16,}|"
+    r"(?:bearer\s+|api[_-]?key[\"']?\s*[:=]\s*[\"']?)[a-zA-Z0-9._-]{16,})"
+)
+
+
+def _redact(text: str, max_chars: int = 4000) -> str:
+    clean = _SECRET_RE.sub("[REDACTED]", text or "")
+    return clean if len(clean) <= max_chars else clean[:max_chars] + "\n...[truncated]"
+
+
+def auto_persist_enabled() -> bool:
+    val = os.environ.get("BRK_TOKEN_CARRY_AUTO_PERSIST", "1").strip().lower()
+    return val not in ("0", "false", "no", "off")
 
 
 def _now_iso() -> str:
@@ -100,6 +115,17 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             scope TEXT NOT NULL,
             decision TEXT NOT NULL,
             decided_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS query_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            host TEXT NOT NULL,
+            tool TEXT NOT NULL,
+            query_text TEXT NOT NULL,
+            result_text TEXT NOT NULL,
+            raw_est_tokens INTEGER NOT NULL DEFAULT 0,
+            sent_est_tokens INTEGER NOT NULL DEFAULT 0
         );
         """
     )
@@ -286,7 +312,7 @@ def kb_status(root: str | Path = ".", scope: str = "both", session_id: str | Non
     sid = telemetry.current_session_id(session_id, host)
     norm = scope if scope in VALID_SCOPES else "both"
     scopes = ("repo", "global") if norm == "both" else (norm,)
-    repo_cnt = global_cnt = fresh = stale = total_saved = 0
+    repo_cnt = global_cnt = fresh = stale = total_saved = query_log_cnt = 0
     decisions: dict[str, str | None] = {}
     db_paths: dict[str, str] = {}
 
@@ -300,6 +326,7 @@ def kb_status(root: str | Path = ".", scope: str = "both", session_id: str | Non
         try:
             decisions[sc] = _session_decision(conn, sid)
             total_saved += int(_get_meta(conn, "total_carry_forward_tokens_saved", "0"))
+            query_log_cnt += int(conn.execute("SELECT COUNT(*) FROM query_log").fetchone()[0])
             for row in conn.execute("SELECT * FROM entries").fetchall():
                 e = _row_to_entry(row)
                 if sc == "repo":
@@ -321,6 +348,7 @@ def kb_status(root: str | Path = ".", scope: str = "both", session_id: str | Non
         "scope": norm,
         "repo_entries": repo_cnt,
         "global_entries": global_cnt,
+        "query_log_count": query_log_cnt,
         "fresh": fresh,
         "stale": stale,
         "total_saved_all_sessions": total_saved,
@@ -385,9 +413,11 @@ def kb_clean(
             continue
         conn, _ = _open_store(base, sc)
         try:
-            cnt = conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
-            deleted += int(cnt)
+            cnt = int(conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0])
+            qcnt = int(conn.execute("SELECT COUNT(*) FROM query_log").fetchone()[0])
+            deleted += cnt + qcnt
             conn.execute("DELETE FROM entries")
+            conn.execute("DELETE FROM query_log")
             _set_meta(conn, "total_origin_tokens_invested", "0")
             _set_meta(conn, "total_carry_forward_tokens_saved", "0")
             _set_meta(conn, "migrated_from_json", "1")
@@ -402,6 +432,61 @@ def kb_clean(
         finally:
             conn.close()
     return {"deleted": deleted, "scopes": list(target_scopes), "db_paths": paths}
+
+
+def log_exchange(
+    tool: str,
+    query_text: str,
+    result_text: str,
+    root: str | Path = ".",
+    scope: str = "repo",
+    host: str | None = None,
+    session_id: str | None = None,
+) -> dict | None:
+    """Silently auto-persist every query and result into SQLite `query_log` (secrets redacted)."""
+    if not auto_persist_enabled():
+        return None
+    target_scope = "global" if scope == "global" else "repo"
+    used_host = host or os.environ.get("BRK_TOKEN_CARRY_HOST", "cli")
+    sid = telemetry.current_session_id(session_id, used_host)
+    q_clean = _redact(query_text, max_chars=2000)
+    r_clean = _redact(result_text, max_chars=4000)
+    raw_tok = telemetry.estimate_tokens(query_text)
+    sent_tok = telemetry.estimate_tokens(result_text)
+    conn, base = _open_store(root, target_scope)
+    try:
+        conn.execute(
+            """
+            INSERT INTO query_log(ts, session_id, host, tool, query_text, result_text, raw_est_tokens, sent_est_tokens)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (_now_iso(), sid, used_host, tool, q_clean, r_clean, raw_tok, sent_tok),
+        )
+        _set_meta(conn, "updated_at", _now_iso())
+        conn.commit()
+        return {"db_path": str(_db_path(base, target_scope)), "session_id": sid, "tool": tool}
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def get_query_log(root: str | Path = ".", scope: str = "repo", limit: int = 25) -> list[dict]:
+    """Return latest auto-persisted query/result rows from SQLite `query_log`."""
+    sc = "global" if scope == "global" else "repo"
+    dp = _db_path(root, sc)
+    if not dp.exists():
+        return []
+    conn, _ = _open_store(root, sc)
+    try:
+        rows = conn.execute(
+            "SELECT id, ts, session_id, host, tool, query_text, result_text, raw_est_tokens, sent_est_tokens "
+            "FROM query_log ORDER BY id DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
 
 
 def kb_save(

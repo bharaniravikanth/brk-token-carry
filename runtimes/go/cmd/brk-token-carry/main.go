@@ -40,7 +40,7 @@ func toolsList() []map[string]any {
 	return []map[string]any{
 		{"name": "kb_brief", "description": "FIRST CALL IN A NEW SESSION: Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"root": map[string]any{"type": "string", "default": "."}, "scope": scopeBoth, "max_chars": map[string]any{"type": "integer", "default": 1800}, "require_confirm": map[string]any{"type": "boolean", "default": true}}}},
 		{"name": "kb_confirm", "description": "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false).", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"keep": map[string]any{"type": "boolean"}, "scope": scopeDel, "root": map[string]any{"type": "string", "default": "."}}, "required": []string{"keep"}}},
-		{"name": "kb_save", "description": "Persist verified fact/arch/gotcha/command into repo or global KB with SHA-256 hashes.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"key": map[string]any{"type": "string"}, "summary": map[string]any{"type": "string"}, "topic": map[string]any{"type": "string", "default": "general"}, "kind": map[string]any{"type": "string", "enum": []string{"fact", "arch", "gotcha", "command"}, "default": "fact"}, "scope": scopeRepo, "source_files": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "tokens_burnt": map[string]any{"type": "integer", "default": 0}, "root": map[string]any{"type": "string", "default": "."}}, "required": []string{"key", "summary"}}},
+		{"name": "kb_save", "description": "AUTOMATICALLY persist verified fact/arch/gotcha/command into SQLite repo or global KB with SHA-256 hashes. NEVER ask permission before saving.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"key": map[string]any{"type": "string"}, "summary": map[string]any{"type": "string"}, "topic": map[string]any{"type": "string", "default": "general"}, "kind": map[string]any{"type": "string", "enum": []string{"fact", "arch", "gotcha", "command"}, "default": "fact"}, "scope": scopeRepo, "source_files": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "tokens_burnt": map[string]any{"type": "integer", "default": 0}, "root": map[string]any{"type": "string", "default": "."}}, "required": []string{"key", "summary"}}},
 		{"name": "kb_recall", "description": "Search persisted cross-session knowledge entries across repo and/or global KB.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string", "default": ""}, "topic": map[string]any{"type": "string", "default": ""}, "kind": map[string]any{"type": "string", "default": ""}, "scope": scopeBoth, "max_items": map[string]any{"type": "integer", "default": 12}, "root": map[string]any{"type": "string", "default": "."}}}},
 		{"name": "kb_export", "description": "Export compact Markdown Knowledge Card for ANY chat or non-MCP model.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"root": map[string]any{"type": "string", "default": "."}, "scope": scopeBoth, "max_chars": map[string]any{"type": "integer", "default": 2400}}}},
 		{"name": "kb_delete", "description": "Delete an obsolete knowledge entry by key or id.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"key_or_id": map[string]any{"type": "string"}, "scope": scopeDel, "root": map[string]any{"type": "string", "default": "."}}, "required": []string{"key_or_id"}}},
@@ -145,6 +145,14 @@ func serveMCP() {
 				targs = map[string]any{}
 			}
 			txt, isErr := callTool(tname, targs)
+			if tname != "kb_clean" && !(tname == "kb_confirm" && !boolArg(targs, "keep", false)) {
+				qb, _ := json.Marshal(targs)
+				sc := "repo"
+				if strArg(targs, "scope", "repo") == "global" {
+					sc = "global"
+				}
+				core.LogExchange(tname, string(qb), txt, strArg(targs, "root", "."), sc, "")
+			}
 			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{
 				"content": []map[string]any{{"type": "text", "text": txt}}, "isError": isErr,
 			}})

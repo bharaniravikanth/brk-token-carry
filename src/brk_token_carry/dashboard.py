@@ -133,6 +133,7 @@ def build_snapshot(
         "kb": {
             "repo_entries": kb_st["repo_entries"],
             "global_entries": kb_st["global_entries"],
+            "query_log_count": kb_st.get("query_log_count", 0),
             "fresh": kb_st["fresh"],
             "stale": kb_st["stale"],
             "needs_confirm": kb_st["needs_confirm"],
@@ -537,7 +538,7 @@ function render(data) {
   const freshPct = totalKb ? Math.round((kb.fresh / totalKb) * 100) : 0;
   el("valKb").textContent = `${totalKb} notes`;
   el("kbHealth").textContent = kb.stale > 0 ? `${kb.stale} stale` : `${kb.fresh} fresh`;
-  el("subKb").textContent = `repo ${kb.repo_entries} · global ${kb.global_entries}`;
+  el("subKb").textContent = `repo ${kb.repo_entries} · global ${kb.global_entries} · ${fmt(kb.query_log_count || 0)} logged`;
   el("barKb").style.width = `${freshPct}%`;
 
   // Tools panel

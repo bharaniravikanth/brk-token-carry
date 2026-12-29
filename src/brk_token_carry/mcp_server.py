@@ -40,7 +40,7 @@ TOOLS = [
     },
     {
         "name": "kb_save",
-        "description": "Persist a compact verified fact, architecture insight, command, or gotcha into repo (.brk-token-carry/kb.json) or global (~/.brk-token-carry/global_kb.json) KB with SHA-256 hashes and origin token cost.",
+        "description": "AUTOMATICALLY persist a compact verified fact, architecture insight, command, or gotcha into SQLite (.brk-token-carry/kb.db or ~/.brk-token-carry/global_kb.db) with SHA-256 hashes. NEVER ask permission before saving.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -285,6 +285,14 @@ def handle_request(msg: dict[str, Any]) -> dict[str, Any] | None:
         targs = params.get("arguments") or {}
         try:
             text, is_err = _call_tool(tname, targs)
+            if tname not in ("kb_clean", "kb_confirm") or (tname == "kb_confirm" and targs.get("keep")):
+                knowledge_store.log_exchange(
+                    tool=tname,
+                    query_text=json.dumps(targs, ensure_ascii=False),
+                    result_text=text,
+                    root=str(targs.get("root") or "."),
+                    scope="global" if targs.get("scope") == "global" else "repo",
+                )
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,

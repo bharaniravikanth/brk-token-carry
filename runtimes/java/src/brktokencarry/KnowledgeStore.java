@@ -37,6 +37,12 @@ public final class KnowledgeStore {
         CREATE TABLE IF NOT EXISTS session_confirmations (
             session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS query_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL, session_id TEXT NOT NULL, host TEXT NOT NULL,
+            tool TEXT NOT NULL, query_text TEXT NOT NULL, result_text TEXT NOT NULL,
+            raw_est_tokens INTEGER NOT NULL DEFAULT 0, sent_est_tokens INTEGER NOT NULL DEFAULT 0
+        );
         CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
         CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
             INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
@@ -48,10 +54,45 @@ public final class KnowledgeStore {
             INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
             INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
         END;
-        INSERT OR IGNORE INTO meta(k, v) VALUES('schema_version', '3');
+        INSERT OR IGNORE INTO meta(k, v) VALUES('schema_version', '4');
         INSERT OR IGNORE INTO meta(k, v) VALUES('total_origin_tokens_invested', '0');
         INSERT OR IGNORE INTO meta(k, v) VALUES('total_carry_forward_tokens_saved', '0');
         """;
+
+    private static final java.util.regex.Pattern SECRET_RE = java.util.regex.Pattern.compile(
+        "(?i)(?:sk-[a-zA-Z0-9_-]{16,}|sk-ant-[a-zA-Z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|"
+        + "ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{16,}|"
+        + "(?:bearer\\s+|api[_-]?key[\"']?\\s*[:=]\\s*[\"']?)[a-zA-Z0-9._-]{16,})"
+    );
+
+    public static boolean autoPersistEnabled() {
+        String val = System.getenv("BRK_TOKEN_CARRY_AUTO_PERSIST");
+        if (val == null || val.isBlank()) return true;
+        String low = val.trim().toLowerCase(Locale.ROOT);
+        return !Set.of("0", "false", "no", "off").contains(low);
+    }
+
+    private static String redact(String s, int maxChars) {
+        String clean = SECRET_RE.matcher(s == null ? "" : s).replaceAll("[REDACTED]");
+        return clean.length() <= maxChars ? clean : clean.substring(0, maxChars) + "\n...[truncated]";
+    }
+
+    public static void logExchange(String tool, String queryText, String resultText, String root, String scope, String host) {
+        if (!autoPersistEnabled()) return;
+        try {
+            String sc = "global".equals(scope) ? "global" : "repo";
+            Path base = Paths.get(root == null || root.isBlank() ? "." : root).toAbsolutePath().normalize();
+            Path db = kbPath(base, sc);
+            ensureDb(db);
+            String now = Core.nowIso();
+            String sql = "INSERT INTO query_log(ts,session_id,host,tool,query_text,result_text,raw_est_tokens,sent_est_tokens) VALUES("
+                + sqlText(now) + "," + sqlText(activeSessionId(host)) + "," + sqlText(Core.hostTag(host)) + ","
+                + sqlText(tool) + "," + sqlText(redact(queryText, 2000)) + "," + sqlText(redact(resultText, 4000)) + ","
+                + Core.estimateTokens(queryText) + "," + Core.estimateTokens(resultText) + ");"
+                + " INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at'," + sqlText(now) + ");";
+            runSql(db, sql, false);
+        } catch (RuntimeException ignored) {}
+    }
 
     private KnowledgeStore() {}
 
@@ -245,7 +286,8 @@ public final class KnowledgeStore {
             Path db = kbPath(base, s);
             if (!Files.exists(db)) continue;
             deleted += Json.asLong(queryRows(db, "SELECT COUNT(*) AS c FROM entries;").get(0).get("c"), 0);
-            runSql(db, "DELETE FROM entries; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES("
+            deleted += Json.asLong(queryRows(db, "SELECT COUNT(*) AS c FROM query_log;").get(0).get("c"), 0);
+            runSql(db, "DELETE FROM entries; DELETE FROM query_log; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES("
                 + sqlText(sid) + "," + sqlText(s) + ",'clean'," + sqlText(Core.nowIso()) + "); VACUUM;", false);
         }
         return "CLEANED [session=" + sid + " | scope=" + sc + " | deleted=" + deleted + " entries]";

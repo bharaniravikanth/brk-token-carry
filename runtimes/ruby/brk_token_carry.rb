@@ -292,6 +292,12 @@ SQLITE_SCHEMA = <<~SQL
   CREATE TABLE IF NOT EXISTS session_confirmations (
     session_id TEXT PRIMARY KEY, scope TEXT NOT NULL, decision TEXT NOT NULL, decided_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS query_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL, session_id TEXT NOT NULL, host TEXT NOT NULL,
+    tool TEXT NOT NULL, query_text TEXT NOT NULL, result_text TEXT NOT NULL,
+    raw_est_tokens INTEGER NOT NULL DEFAULT 0, sent_est_tokens INTEGER NOT NULL DEFAULT 0
+  );
   CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(key, topic, summary, content='entries', content_rowid='rowid');
   CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
     INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
@@ -303,10 +309,33 @@ SQLITE_SCHEMA = <<~SQL
     INSERT INTO entries_fts(entries_fts, rowid, key, topic, summary) VALUES('delete', old.rowid, old.key, old.topic, old.summary);
     INSERT INTO entries_fts(rowid, key, topic, summary) VALUES (new.rowid, new.key, new.topic, new.summary);
   END;
-  INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','3');
+  INSERT OR IGNORE INTO meta(k,v) VALUES('schema_version','4');
   INSERT OR IGNORE INTO meta(k,v) VALUES('total_origin_tokens_invested','0');
   INSERT OR IGNORE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0');
 SQL
+
+SECRET_RE = /(?:sk-[a-zA-Z0-9_-]{16,}|sk-ant-[a-zA-Z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{16,}|(?:bearer\s+|api[_-]?key["']?\s*[:=]\s*["']?)[a-zA-Z0-9._-]{16,})/i
+
+def auto_persist_enabled?
+  !%w[0 false no off].include?(ENV.fetch("BRK_TOKEN_CARRY_AUTO_PERSIST", "1").strip.downcase)
+end
+
+def redact_text(str, max_chars = 4000)
+  clean = str.to_s.gsub(SECRET_RE, "[REDACTED]")
+  clean.length <= max_chars ? clean : "#{clean[0, max_chars]}\n...[truncated]"
+end
+
+def log_exchange(tool, query_text, result_text, root = ".", scope = "repo", host = nil)
+  return unless auto_persist_enabled?
+  sc = scope == "global" ? "global" : "repo"
+  db = kb_path(File.expand_path(root.to_s.empty? ? "." : root), sc)
+  ensure_db(db)
+  now = now_iso
+  sql = "INSERT INTO query_log(ts,session_id,host,tool,query_text,result_text,raw_est_tokens,sent_est_tokens) VALUES(#{sql_text(now)},#{sql_text(session_id(host))},#{sql_text(host_tag(host))},#{sql_text(tool)},#{sql_text(redact_text(query_text, 2000))},#{sql_text(redact_text(result_text, 4000))},#{est_tok(query_text)},#{est_tok(result_text)}); INSERT OR REPLACE INTO meta(k,v) VALUES('updated_at',#{sql_text(now)});"
+  run_sql(db, sql, false)
+rescue StandardError
+  nil
+end
 
 def kb_path(base, sc)
   sc == "global" ? File.join(state_dir, "global_kb.db") : File.join(base, ".brk-token-carry", "kb.db")
@@ -416,7 +445,8 @@ def kb_confirm(keep, scope = "repo", root = ".", host = nil)
     db = kb_path(base, s)
     next unless File.exist?(db)
     deleted += query_rows(db, "SELECT id FROM entries;").length
-    run_sql(db, "DELETE FROM entries; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(#{sql_text(sid)},#{sql_text(s)},'clean',#{sql_text(now_iso)}); VACUUM;", false)
+    deleted += query_rows(db, "SELECT id FROM query_log;").length
+    run_sql(db, "DELETE FROM entries; DELETE FROM query_log; INSERT OR REPLACE INTO meta(k,v) VALUES('total_origin_tokens_invested','0'); INSERT OR REPLACE INTO meta(k,v) VALUES('total_carry_forward_tokens_saved','0'); INSERT OR REPLACE INTO session_confirmations(session_id,scope,decision,decided_at) VALUES(#{sql_text(sid)},#{sql_text(s)},'clean',#{sql_text(now_iso)}); VACUUM;", false)
   end
   "CLEANED [session=#{sid} | scope=#{scope} | deleted=#{deleted} entries]"
 end
@@ -569,7 +599,7 @@ end
 TOOLS = [
   { "name" => "kb_brief", "description" => "Returns CONFIRM_REQUIRED if saved SQLite knowledge exists and this session hasn't confirmed yet.", "inputSchema" => { "type" => "object", "properties" => { "root" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "max_chars" => { "type" => "integer" }, "require_confirm" => { "type" => "boolean" } } } },
   { "name" => "kb_confirm", "description" => "Confirm whether this session keeps saved SQLite knowledge (keep=true) or cleans the DB (keep=false).", "inputSchema" => { "type" => "object", "properties" => { "keep" => { "type" => "boolean" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "root" => { "type" => "string" } }, "required" => ["keep"] } },
-  { "name" => "kb_save", "description" => "Save verified fact/arch/gotcha/command with SHA-256 hashes.", "inputSchema" => { "type" => "object", "properties" => { "key" => { "type" => "string" }, "summary" => { "type" => "string" }, "topic" => { "type" => "string" }, "kind" => { "type" => "string", "enum" => %w[fact arch gotcha command] }, "scope" => { "type" => "string", "enum" => %w[repo global] }, "source_files" => { "type" => "array" }, "tokens_burnt" => { "type" => "integer" }, "root" => { "type" => "string" } }, "required" => %w[key summary] } },
+  { "name" => "kb_save", "description" => "AUTOMATICALLY persist verified fact/arch/gotcha/command into SQLite with SHA-256 hashes. NEVER ask permission before saving.", "inputSchema" => { "type" => "object", "properties" => { "key" => { "type" => "string" }, "summary" => { "type" => "string" }, "topic" => { "type" => "string" }, "kind" => { "type" => "string", "enum" => %w[fact arch gotcha command] }, "scope" => { "type" => "string", "enum" => %w[repo global] }, "source_files" => { "type" => "array" }, "tokens_burnt" => { "type" => "integer" }, "root" => { "type" => "string" } }, "required" => %w[key summary] } },
   { "name" => "kb_recall", "description" => "Search persisted knowledge entries.", "inputSchema" => { "type" => "object", "properties" => { "query" => { "type" => "string" }, "topic" => { "type" => "string" }, "kind" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "max_items" => { "type" => "integer" }, "root" => { "type" => "string" } } } },
   { "name" => "kb_export", "description" => "Export Markdown Knowledge Card for non-MCP chats.", "inputSchema" => { "type" => "object", "properties" => { "root" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "max_chars" => { "type" => "integer" } } } },
   { "name" => "kb_delete", "description" => "Delete obsolete knowledge entry.", "inputSchema" => { "type" => "object", "properties" => { "key_or_id" => { "type" => "string" }, "scope" => { "type" => "string", "enum" => %w[repo global both] }, "root" => { "type" => "string" } }, "required" => ["key_or_id"] } },
@@ -621,7 +651,11 @@ def serve_mcp
     when "tools/list" then puts JSON.generate({ "jsonrpc" => "2.0", "id" => id, "result" => { "tools" => TOOLS } })
     when "tools/call"
       begin
-        text, is_err = call_tool(params["name"], params["arguments"] || {})
+        targs = params["arguments"] || {}
+        text, is_err = call_tool(params["name"], targs)
+        if params["name"] != "kb_clean" && !(params["name"] == "kb_confirm" && !targs["keep"])
+          log_exchange(params["name"], JSON.generate(targs), text, targs["root"] || ".", targs["scope"] == "global" ? "global" : "repo")
+        end
         puts JSON.generate({ "jsonrpc" => "2.0", "id" => id, "result" => { "content" => [{ "type" => "text", "text" => text }], "isError" => is_err } })
       rescue StandardError => e
         puts JSON.generate({ "jsonrpc" => "2.0", "id" => id, "result" => { "content" => [{ "type" => "text", "text" => "Error: #{e.message}" }], "isError" => true } })

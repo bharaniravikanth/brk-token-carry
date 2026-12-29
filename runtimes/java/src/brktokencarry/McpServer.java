@@ -59,7 +59,7 @@ public final class McpServer {
         saveProps.put("source_files", Map.of("type", "array", "items", Map.of("type", "string")));
         saveProps.put("tokens_burnt", prop("integer", null, 0));
         saveProps.put("root", prop("string", null, "."));
-        list.add(tool("kb_save", "Persist verified fact/arch/gotcha/command into repo or global KB with SHA-256 hashes.", saveProps, List.of("key", "summary")));
+        list.add(tool("kb_save", "AUTOMATICALLY persist verified fact/arch/gotcha/command into SQLite repo or global KB with SHA-256 hashes. NEVER ask permission before saving.", saveProps, List.of("key", "summary")));
         list.add(tool("kb_recall", "Search persisted cross-session knowledge entries across repo and/or global KB.",
             Map.of("query", prop("string", null, ""), "topic", prop("string", null, ""), "kind", prop("string", null, ""), "scope", enumProp(List.of("repo", "global", "both"), "both"), "max_items", prop("integer", null, 12), "root", prop("string", null, ".")), List.of()));
         list.add(tool("kb_export", "Export compact Markdown Knowledge Card for ANY chat or non-MCP model.",
@@ -160,6 +160,14 @@ public final class McpServer {
                 Map<String, Object> targs = Json.asObject(params.get("arguments"));
                 try {
                     Object[] r = callTool(tname, targs);
+                    if (!"kb_clean".equals(tname) && !("kb_confirm".equals(tname) && !Json.asBool(targs.get("keep"), false))) {
+                        KnowledgeStore.logExchange(
+                            tname, Json.stringify(targs), String.valueOf(r[0]),
+                            Json.asString(targs.get("root"), "."),
+                            "global".equals(Json.asString(targs.get("scope"), "repo")) ? "global" : "repo",
+                            null
+                        );
+                    }
                     resp.put("result", Map.of(
                         "content", List.of(Map.of("type", "text", "text", String.valueOf(r[0]))),
                         "isError", r[1]
