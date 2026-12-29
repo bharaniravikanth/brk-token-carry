@@ -830,12 +830,12 @@ HTML_TEMPLATE = r"""<!doctype html>
       <div class="modal-title" id="clearModalTitle">Clear all saved data and cache?</div>
       <div class="modal-text">This permanently wipes your local saved state for this project. Your saved window budget preference (<code>ui_budget.json</code>) is kept.</div>
       <ul class="modal-list">
-        <li>Repo SQLite DB (<code>kb.db</code>): <code>entries</code>, <code>query_log</code>, <code>semantic_nodes</code>, <code>semantic_edges</code></li>
-        <li>Local slice cache (<code>slice_cache.json</code>), <code>telemetry.jsonl</code>, and archived <code>logs/*.log</code></li>
-        <li>Global SQLite DB (<code>global_kb.db</code>) if checked below</li>
+        <li>Project Notes database: Saved Notes, Call History, Map Items &amp; Connections</li>
+        <li>Local slice cache, session usage log, and archived command logs</li>
+        <li>Global Notes database if checked below</li>
       </ul>
       <label class="chk" style="color:#e2e8f0;">
-        <input type="checkbox" id="clearGlobalChk" checked /> Also clear global notes (<code>global_kb.db</code>)
+        <input type="checkbox" id="clearGlobalChk" checked /> Also clear Global Notes database
       </label>
       <div class="modal-actions">
         <button id="clearCancelBtn">Cancel</button>
@@ -855,6 +855,93 @@ const fmt = n => Number(n || 0).toLocaleString();
 const fmtBytes = b => b >= 1048576 ? `${(b/1048576).toFixed(1)} MB` : b >= 1024 ? `${(b/1024).toFixed(1)} KB` : `${b || 0} B`;
 const el = id => document.getElementById(id);
 const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const TOOL_LABELS = {
+  kb_brief: "Session Summary",
+  kb_confirm: "Keep / Reset Check",
+  kb_save: "Save Note",
+  kb_recall: "Search Notes",
+  kb_export: "Export Card",
+  kb_delete: "Delete Note",
+  repo_map: "Code Map",
+  read_slice: "Read Lines",
+  run_compact: "Compact Output",
+  local_worker: "Local Model Helper",
+  session_metrics: "Session Usage",
+  get_stats: "Usage Stats",
+};
+const TABLE_LABELS = {
+  entries: "Saved Notes",
+  query_log: "Call History",
+  session_confirmations: "Session Decisions",
+  meta: "Database Info",
+  semantic_nodes: "Map Items",
+  semantic_edges: "Map Connections",
+};
+const DB_LABELS = {
+  "kb.db": "Project Notes DB",
+  "global_kb.db": "Global Notes DB",
+  repo: "Project",
+  global: "Global",
+};
+const TYPE_LABELS = {
+  host: "AI App",
+  db: "Database",
+  table: "Data Table",
+  schema: "Tool Spec",
+  tool: "Tool",
+  topic: "Topic",
+  kind: "Category",
+  entry: "Saved Note",
+  file: "Source File",
+  symbol: "Code Symbol",
+};
+const REL_LABELS = {
+  loads_schema: "Loads Spec",
+  has_schema: "Uses Spec",
+  indexes_schema: "Indexed Spec",
+  contains: "Contains",
+  stores: "Stores",
+  belongs_to: "Topic",
+  typed_as: "Category",
+  tracks_file: "Watches File",
+  defines_symbol: "Defines",
+  maps_file: "Indexed File",
+  invoked_tool: "Ran Tool",
+  logs_tool: "Recorded",
+  saved_note: "Saved Note",
+};
+const KIND_LABELS = { arch: "Architecture", command: "Command", gotcha: "Gotcha", fact: "Fact" };
+const HOST_LABELS = { gemini: "Antigravity", antigravity: "Antigravity", claude: "Claude Code", copilot: "GitHub Copilot", kiro: "AWS Kiro", cli: "Terminal CLI" };
+const ACRONYMS = new Set(["api", "db", "ui", "mcp", "sql", "sqlite", "cli", "id", "json", "ai", "llm", "http", "https", "sha", "fts5"]);
+const humanTool = t => TOOL_LABELS[t] || String(t || "").replace(/^g?kb_/, "").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+const humanTable = t => TABLE_LABELS[t] || String(t || "").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+const humanDb = d => DB_LABELS[d] || d;
+const humanType = t => TYPE_LABELS[t] || t;
+const humanRel = r => REL_LABELS[r] || String(r || "").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+const humanKind = k => KIND_LABELS[k] || String(k || "").replace(/[_-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+const humanHost = h => HOST_LABELS[String(h || "").toLowerCase()] || String(h || "Local").replace(/\b\w/g, c => c.toUpperCase());
+const humanNoteId = id => {
+  const m = /^(g?)kb_(\d+)$/.exec(String(id || ""));
+  return m ? `${m[1] ? "Global" : "Project"} Note #${parseInt(m[2], 10)}` : String(id || "");
+};
+const humanSlug = s => String(s || "").replace(/[_-]+/g, " ").split(/\s+/).filter(Boolean).map(w => {
+  const low = w.toLowerCase();
+  if (ACRONYMS.has(low)) return low === "sqlite" ? "SQLite" : low.toUpperCase();
+  if (/^v\d+$/i.test(w)) return w.toLowerCase();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}).join(" ");
+const humanNodeLabel = n => {
+  if (!n) return "";
+  if (n.node_type === "schema") return `${humanTool(String(n.label || "").replace(/ schema$/i, ""))} Spec`;
+  if (n.node_type === "tool") return humanTool(n.label);
+  if (n.node_type === "table") return humanTable(n.label);
+  if (n.node_type === "db") return humanDb(n.label);
+  if (n.node_type === "host") return humanHost(n.label);
+  if (n.node_type === "kind") return humanKind(n.label);
+  if (n.node_type === "entry" || n.node_type === "topic") return humanSlug(n.label);
+  return n.label;
+};
 
 function prettyMaybeJson(s) {
   const txt = String(s || "");
@@ -921,13 +1008,13 @@ function closeDrawer() {
 
 function inspectEntry(e) {
   const badges = [
-    `<span class="tag ${e.scope === 'global' ? 'global' : 'repo'}">${esc(e.scope)}</span>`,
-    `<span class="tag ${e.status === 'STALE' ? 'stale' : 'fresh'}">${esc(e.status)}</span>`,
-    `<span class="tag kind">${esc(e.kind)} / ${esc(e.topic)}</span>`,
+    `<span class="tag ${e.scope === 'global' ? 'global' : 'repo'}">${esc(humanDb(e.scope))}</span>`,
+    `<span class="tag ${e.status === 'STALE' ? 'stale' : 'fresh'}">${esc(e.status === 'STALE' ? 'Needs Refresh' : 'Up to Date')}</span>`,
+    `<span class="tag kind">${esc(humanKind(e.kind))} / ${esc(humanSlug(e.topic))}</span>`,
   ].join("");
   const fRows = (e.file_status || []).length ? (e.file_status || []).map(f =>
-    `<div class="file-row"><span>${esc(f.path)}</span><span><span style="color:var(--muted)">${esc(f.saved_hash)} → ${esc(f.current_hash)}</span> <span class="tag ${f.status === 'STALE' ? 'stale' : 'fresh'}">${esc(f.status)}</span></span></div>`
-  ).join("") : `<div class="kpi-sub">No source files attached (always fresh).</div>`;
+    `<div class="file-row"><span>${esc(f.path)}</span><span><span style="color:var(--muted)">${esc(f.saved_hash)} → ${esc(f.current_hash)}</span> <span class="tag ${f.status === 'STALE' ? 'stale' : 'fresh'}">${esc(f.status === 'STALE' ? 'Changed' : 'Unchanged')}</span></span></div>`
+  ).join("") : `<div class="kpi-sub">No source files attached (always up to date).</div>`;
   const rawJson = JSON.stringify(e, null, 2);
   const body = `
     <div>
@@ -939,31 +1026,31 @@ function inspectEntry(e) {
       <div class="stat-box"><div class="stat-k">Stored Size</div><div class="stat-v" style="color:var(--avail)">${fmt(e.stored_tokens || 0)} tok</div></div>
       <div class="stat-box"><div class="stat-k">Saved Already</div><div class="stat-v" style="color:var(--saved)">${fmt(e.tokens_saved_total)} tok</div></div>
       <div class="stat-box"><div class="stat-k">Est. Save / Reuse</div><div class="stat-v" style="color:var(--kb)">${fmt(e.save_per_reuse || 0)} tok</div></div>
-      <div class="stat-box"><div class="stat-k">Database / ID</div><div class="stat-v" style="font-size:13px;">${esc(e.scope === 'global' ? 'global_kb.db' : 'kb.db')} · ${esc(e.id)}</div></div>
-      <div class="stat-box"><div class="stat-k">Host / Hits</div><div class="stat-v" style="font-size:13px;">${esc(e.updated_by_host || '-')} · ${fmt(e.hits)} hits</div></div>
+      <div class="stat-box"><div class="stat-k">Storage / Note</div><div class="stat-v" style="font-size:13px;">${esc(e.scope === 'global' ? 'Global Notes DB' : 'Project Notes DB')} · ${esc(humanNoteId(e.id))}</div></div>
+      <div class="stat-box"><div class="stat-k">Saved By / Reused</div><div class="stat-v" style="font-size:13px;">${esc(humanHost(e.updated_by_host))} · ${fmt(e.hits)}×</div></div>
     </div>
     <div>
       <div class="dsec-lbl"><span>Tracked Source Files (SHA-256)</span></div>
       ${fRows}
     </div>
     <div>
-      <div class="dsec-lbl"><span>Raw Row JSON</span><button data-copy-key="json" style="padding:3px 8px;font-size:11px;">Copy JSON</button></div>
+      <div class="dsec-lbl"><span>Raw Row JSON (internal IDs)</span><button data-copy-key="json" style="padding:3px 8px;font-size:11px;">Copy JSON</button></div>
       <pre class="code-box" style="max-height:200px;color:#9aa5bc;">${esc(rawJson)}</pre>
     </div>`;
-  openDrawer(e.key, badges, body, { sum: e.summary || "", json: rawJson });
+  openDrawer(humanSlug(e.key), badges, body, { sum: e.summary || "", json: rawJson });
 }
 
 function inspectLog(r) {
   const qFmt = prettyMaybeJson(r.query_text);
   const resFmt = prettyMaybeJson(r.result_text);
   const badges = [
-    `<span class="tag ${r.scope === 'global' ? 'global' : 'repo'}">${esc(r.scope)}</span>`,
-    `<span class="tag kind">${esc(r.tool)}</span>`,
-    `<span class="tag">${esc(r.host)}</span>`,
+    `<span class="tag ${r.scope === 'global' ? 'global' : 'repo'}">${esc(humanDb(r.scope))}</span>`,
+    `<span class="tag kind">${esc(humanTool(r.tool))}</span>`,
+    `<span class="tag">${esc(humanHost(r.host))}</span>`,
   ].join("");
   const body = `
     <div class="stat-kv">
-      <div class="stat-box"><div class="stat-k">Log ID / Time</div><div class="stat-v" style="font-size:13px;">#${esc(r.id)} · ${esc((r.ts || '').replace('T', ' ').slice(0, 19))}</div></div>
+      <div class="stat-box"><div class="stat-k">Call # / Time</div><div class="stat-v" style="font-size:13px;">#${esc(r.id)} · ${esc((r.ts || '').replace('T', ' ').slice(0, 19))}</div></div>
       <div class="stat-box"><div class="stat-k">Tokens (Query → Result)</div><div class="stat-v" style="font-size:13px;">${fmt(r.raw_est_tokens)} → ${fmt(r.sent_est_tokens)}</div></div>
     </div>
     <div>
@@ -974,7 +1061,7 @@ function inspectLog(r) {
       <div class="dsec-lbl"><span>Saved Result (secrets redacted)</span><button data-copy-key="res" style="padding:3px 8px;font-size:11px;">Copy</button></div>
       <pre class="code-box">${esc(resFmt)}</pre>
     </div>`;
-  openDrawer(`${r.tool} · log #${r.id}`, badges, body, { q: qFmt, res: resFmt });
+  openDrawer(`${humanTool(r.tool)} · Call #${r.id}`, badges, body, { q: qFmt, res: resFmt });
 }
 
 function inspectGeneric(title, scope, obj) {
@@ -1008,9 +1095,9 @@ function renderExplorer() {
     const c = db.counts;
     const col = db.scope === "global" ? "var(--kb)" : "#93c5fd";
     return `<button class="gnode ${active ? 'active' : ''}" data-scope="${esc(db.scope)}">
-      <div class="gnode-top"><span><i class="dot" style="background:${col}"></i>${esc(db.label)}</span><span style="color:var(--muted);font-size:11px;">${db.exists ? fmtBytes(db.size_bytes) : 'empty'}</span></div>
-      <div class="gnode-sub">${c.entries} notes · ${c.query_log} log · v${esc(db.schema_version)}</div>
-      <div class="gnode-sub" style="color:var(--saved);">orig ${fmt(db.total_origin_tokens)} · saved ${fmt(db.total_saved_tokens)}</div>
+      <div class="gnode-top"><span><i class="dot" style="background:${col}"></i>${esc(humanDb(db.label))}</span><span style="color:var(--muted);font-size:11px;">${db.exists ? fmtBytes(db.size_bytes) : 'empty'}</span></div>
+      <div class="gnode-sub">${c.entries} notes · ${c.query_log} calls · v${esc(db.schema_version)}</div>
+      <div class="gnode-sub" style="color:var(--saved);">origin ${fmt(db.total_origin_tokens)} · saved ${fmt(db.total_saved_tokens)}</div>
     </button>`;
   }).join("");
   el("expDbNodes").querySelectorAll(".gnode").forEach(b => b.addEventListener("click", () => {
@@ -1023,10 +1110,10 @@ function renderExplorer() {
   const scopedConf = (d.confirmations || []).filter(r => expState.scope === "both" || r.db_scope === expState.scope);
   const scopedMeta = (d.meta || []).filter(r => expState.scope === "both" || r.scope === expState.scope);
   const tDefs = [
-    ["entries", "entries", `${scopedEntries.length} rows`, "var(--saved)"],
-    ["query_log", "query_log", `${scopedLogs.length} rows`, "var(--avail)"],
-    ["confirmations", "session_confirmations", `${scopedConf.length} rows`, "var(--burnt)"],
-    ["meta", "meta", `${scopedMeta.length} rows`, "var(--kb)"],
+    ["entries", "Saved Notes", `${scopedEntries.length} items`, "var(--saved)"],
+    ["query_log", "Call History", `${scopedLogs.length} calls`, "var(--avail)"],
+    ["confirmations", "Session Decisions", `${scopedConf.length} saved`, "var(--burnt)"],
+    ["meta", "Database Info", `${scopedMeta.length} settings`, "var(--kb)"],
   ];
   el("expTableNodes").innerHTML = tDefs.map(([id, label, sub, col]) =>
     `<button class="gnode ${expState.table === id ? 'active' : ''}" data-tbl="${id}">
@@ -1066,16 +1153,16 @@ function renderExplorer() {
     const kMax = Math.max(1, ...Object.values(kMap).map(x => x.reuse || x.orig || x.cnt));
     br.innerHTML = Object.entries(kMap).sort((a,b)=>(b[1].reuse - a[1].reuse) || (b[1].cnt - a[1].cnt)).map(([k, info]) =>
       `<button class="hbar-btn ${expState.kind===k?'active':''}" data-kind="${esc(k)}">
-        <div class="hbar-top"><span>${esc(k)} <span style="color:var(--muted)">(${info.cnt})</span></span><span class="mono" style="color:var(--saved);">orig ${fmt(info.orig)} · save ${fmt(info.reuse)}/reuse</span></div>
+        <div class="hbar-top"><span>${esc(humanKind(k))} <span style="color:var(--muted)">(${info.cnt})</span></span><span class="mono" style="color:var(--saved);">origin ${fmt(info.orig)} · save ${fmt(info.reuse)}/reuse</span></div>
         <div class="bar-track" style="margin-top:0;height:6px;"><div style="width:${Math.max(3, ((info.reuse||info.orig||info.cnt)/kMax)*100)}%;background:var(--saved);height:100%;border-radius:999px;"></div></div>
       </button>`
-    ).join("") || `<div class="kpi-sub">No entries saved for this host yet.</div>`;
+    ).join("") || `<div class="kpi-sub">No saved notes for this app yet.</div>`;
     br.querySelectorAll("[data-kind]").forEach(btn => btn.addEventListener("click", () => {
       expState.kind = expState.kind === btn.dataset.kind ? "" : btn.dataset.kind; renderExplorer();
     }));
 
     tp.innerHTML = Object.entries(tMap).sort((a,b)=>b[1].orig-a[1].orig).map(([t, info]) =>
-      `<button class="chip ${expState.topic===t?'selected':''}" data-topic="${esc(t)}">${esc(t)} · ${fmt(info.orig)} tok</button>`
+      `<button class="chip ${expState.topic===t?'selected':''}" data-topic="${esc(t)}">${esc(humanSlug(t))} · ${fmt(info.orig)} tok</button>`
     ).join("");
     tp.querySelectorAll("[data-topic]").forEach(btn => btn.addEventListener("click", () => {
       expState.topic = expState.topic === btn.dataset.topic ? "" : btn.dataset.topic; renderExplorer();
@@ -1091,10 +1178,10 @@ function renderExplorer() {
     const maxV = Math.max(1, ...Object.values(toolMap).map(x => x.q + x.res));
     br.innerHTML = Object.entries(toolMap).sort((a,b)=>(b[1].q+b[1].res)-(a[1].q+a[1].res)).map(([t, info]) =>
       `<button class="hbar-btn ${expState.tool===t?'active':''}" data-tool="${esc(t)}">
-        <div class="hbar-top"><span class="mono">${esc(t)} (${info.cnt}×)</span><span class="mono" style="color:var(--burnt);">${fmt(info.q + info.res)} tok</span></div>
+        <div class="hbar-top"><span>${esc(humanTool(t))} (${info.cnt}×)</span><span class="mono" style="color:var(--burnt);">${fmt(info.q + info.res)} tok</span></div>
         <div class="bar-track" style="margin-top:0;height:6px;"><div style="width:${Math.max(4, ((info.q+info.res)/maxV)*100)}%;background:var(--avail);height:100%;border-radius:999px;"></div></div>
       </button>`
-    ).join("") || `<div class="kpi-sub">No query_log rows for this host yet.</div>`;
+    ).join("") || `<div class="kpi-sub">No call history recorded for this app yet.</div>`;
     br.querySelectorAll("[data-tool]").forEach(btn => btn.addEventListener("click", () => {
       expState.tool = expState.tool === btn.dataset.tool ? "" : btn.dataset.tool; renderExplorer();
     }));
@@ -1133,40 +1220,40 @@ function renderExplorer() {
       const savedDone = Number(e.tokens_saved_total || 0);
       return `<button class="ecard" data-eidx="${i}">
         <div class="ecard-badges">
-          <span class="tag ${e.scope==='global'?'global':'repo'}">${esc(e.scope)}</span>
-          <span class="tag ${e.status==='STALE'?'stale':'fresh'}">${esc(e.status)}</span>
-          <span class="tag kind">${esc(e.kind)} / ${esc(e.topic)}</span>
+          <span class="tag ${e.scope==='global'?'global':'repo'}">${esc(humanDb(e.scope))}</span>
+          <span class="tag ${e.status==='STALE'?'stale':'fresh'}">${esc(e.status === 'STALE' ? 'Needs Refresh' : 'Up to Date')}</span>
+          <span class="tag kind">${esc(humanKind(e.kind))} / ${esc(humanSlug(e.topic))}</span>
         </div>
-        <div class="ecard-key">${esc(e.key)}</div>
+        <div class="ecard-key">${esc(humanSlug(e.key))}</div>
         <div class="ecard-sum">${esc(e.summary)}</div>
         <div class="ecard-tokbar">
           <div class="ecard-toknums">
-            <span style="color:var(--burnt)">orig ${fmt(orig)} → ${fmt(stored)} tok</span>
+            <span style="color:var(--burnt)">origin ${fmt(orig)} → ${fmt(stored)} tok</span>
             <span style="color:var(--saved)">${orig > 0 ? `save ${fmt(saveReuse)}/reuse` : `${fmt(stored)} stored`}</span>
           </div>
           <div class="bar-track" style="margin-top:0;height:6px;">
             <div style="width:${orig > 0 ? savedPct : 100}%;background:${orig > 0 ? 'var(--saved)' : 'var(--avail)'};height:100%;border-radius:999px;"></div>
           </div>
         </div>
-        <div class="ecard-foot"><span>${(e.source_files||[]).length} file(s) · ${fmt(e.hits)} hits</span><span>${savedDone > 0 ? `${fmt(savedDone)} saved` : 'click for SHA-256 & JSON'}</span></div>
+        <div class="ecard-foot"><span>${(e.source_files||[]).length} file(s) · ${fmt(e.hits)} hits</span><span>${savedDone > 0 ? `${fmt(savedDone)} saved` : 'click for details'}</span></div>
       </button>`;
     }).join("")}</div>` : `<div class="kpi-sub" style="padding:20px;">No saved notes match this filter.</div>`;
     cont.querySelectorAll(".ecard").forEach(btn => btn.addEventListener("click", () => inspectEntry(rows[Number(btn.dataset.eidx)])));
   } else if (expState.table === "query_log") {
     const rows = scopedLogs.filter(r =>
       (!expState.tool || r.tool === expState.tool) &&
-      (!q || `${r.tool} ${r.host} ${r.session_id} ${r.query_text} ${r.result_text}`.toLowerCase().includes(q))
+      (!q || `${r.tool} ${humanTool(r.tool)} ${r.host} ${r.session_id} ${r.query_text} ${r.result_text}`.toLowerCase().includes(q))
     );
-    el("expShowing").textContent = `${rows.length} of ${scopedLogs.length} log row(s)`;
-    cont.innerHTML = rows.length ? `<div style="padding:6px 12px 14px;overflow-x:auto;"><table><thead><tr><th>ID</th><th>Time</th><th>Tool</th><th>Tokens (Q → R)</th><th style="min-width:180px;">Saved Query</th><th style="min-width:320px;">Saved Result</th></tr></thead><tbody>${rows.map((r,i) => `
+    el("expShowing").textContent = `${rows.length} of ${scopedLogs.length} call(s)`;
+    cont.innerHTML = rows.length ? `<div style="padding:6px 12px 14px;overflow-x:auto;"><table><thead><tr><th>#</th><th>Time</th><th>Tool</th><th>Tokens (Q → R)</th><th style="min-width:180px;">Saved Query</th><th style="min-width:320px;">Saved Result</th></tr></thead><tbody>${rows.map((r,i) => `
       <tr class="click-row" data-lidx="${i}">
         <td>#${esc(r.id)}</td>
         <td class="plain" style="white-space:nowrap;">${esc((r.ts||'').replace('T',' ').slice(0,19))}</td>
-        <td style="color:var(--avail)">${esc(r.tool)}</td>
+        <td class="plain" style="color:var(--avail);font-weight:600;">${esc(humanTool(r.tool))}</td>
         <td style="white-space:nowrap;">${fmt(r.raw_est_tokens)} → ${fmt(r.sent_est_tokens)}</td>
         <td class="plain">${esc((r.query_text||'').slice(0, 180))}</td>
         <td class="plain">${esc((r.result_text||'').slice(0, 280))}</td>
-      </tr>`).join("")}</tbody></table></div>` : `<div class="kpi-sub" style="padding:20px;">No matching query_log rows.</div>`;
+      </tr>`).join("")}</tbody></table></div>` : `<div class="kpi-sub" style="padding:20px;">No matching call history yet.</div>`;
     cont.querySelectorAll(".click-row").forEach(tr => tr.addEventListener("click", () => inspectLog(rows[Number(tr.dataset.lidx)])));
   } else if (expState.table === "confirmations") {
     const rows = scopedConf.filter(r => !q || `${r.session_id} ${r.decision} ${r.scope}`.toLowerCase().includes(q));
@@ -1230,19 +1317,19 @@ function render(data) {
 
   el("valBurnt").textContent = fmt(s.burnt);
   el("pctUsed").textContent = `${s.pct_used}% used`;
-  el("subBurnt").textContent = `across ${fmt(s.calls)} tracked call(s) (${fmt(s.query_log_calls)} from query_log)`;
+  el("subBurnt").textContent = `across ${fmt(s.calls)} tracked call(s) (${fmt(s.query_log_calls)} from Call History)`;
   el("barBurnt").style.width = `${Math.min(100, s.pct_used)}%`;
 
   el("valSaved").textContent = fmt(s.saved);
   el("pctSaved").textContent = `${s.pct_saved}% vs raw`;
-  el("subSaved").textContent = `KB reuse: ${fmt(s.kb_saved)} · tools: ${fmt(s.tool_saved)} tok`;
+  el("subSaved").textContent = `Notes reused: ${fmt(s.kb_saved)} · Tools: ${fmt(s.tool_saved)} tok`;
   el("barSaved").style.width = `${Math.min(100, s.pct_saved)}%`;
 
   const totalKb = kb.repo_entries + kb.global_entries;
   const freshPct = totalKb ? Math.round((kb.fresh / totalKb) * 100) : 0;
   el("valKb").textContent = `${totalKb} notes`;
   el("kbHealth").textContent = kb.stale > 0 ? `${kb.stale} stale` : `${kb.fresh} fresh`;
-  el("subKb").textContent = `repo ${kb.repo_entries} · global ${kb.global_entries} · ${fmt(kb.query_log_count)} logged`;
+  el("subKb").textContent = `Project ${kb.repo_entries} · Global ${kb.global_entries} · ${fmt(kb.query_log_count)} logged`;
   el("barKb").style.width = `${freshPct}%`;
 
   // Tool bars
@@ -1253,14 +1340,14 @@ function render(data) {
     const w = Math.max(4, Math.round(((b.burnt + b.saved) / maxT) * 100));
     const col = b.saved > 0 ? "var(--saved)" : "var(--burnt)";
     return `<div class="tool-row">
-      <div class="tool-meta"><span class="mono">${esc(name)}</span><span style="color:var(--muted);font-size:12px;">${b.calls}× · used ${fmt(b.burnt)} · saved ${fmt(b.saved)}</span></div>
+      <div class="tool-meta"><span>${esc(humanTool(name))}</span><span style="color:var(--muted);font-size:12px;">${b.calls}× · used ${fmt(b.burnt)} · saved ${fmt(b.saved)}</span></div>
       <div class="bar-track" style="margin-top:0"><div class="bar-fill" style="width:${w}%;background:${col}"></div></div>
     </div>`;
   }).join("") : `<div class="kpi-sub">No calls tracked for ${esc(hLabel)} yet.</div>`;
 
   // Active host summary (replaces cluttered multi-host panel)
   const dbPills = (kb.databases || []).map(db =>
-    `${esc(db.label)} (${db.exists ? fmtBytes(db.size_bytes) : 'empty'})`
+    `${esc(humanDb(db.label))} (${db.exists ? fmtBytes(db.size_bytes) : 'empty'})`
   ).join(" · ");
   el("hostSummaryPanel").innerHTML = `
     <div class="stat-kv">
@@ -1269,7 +1356,7 @@ function render(data) {
       <div class="stat-box"><div class="stat-k">Saved Already</div><div class="stat-v" style="color:var(--saved)">${fmt(kb.total_saved_all_sessions)} tok</div></div>
       <div class="stat-box"><div class="stat-k">Est. Save / Reuse</div><div class="stat-v" style="color:var(--kb)">${fmt(kb.save_per_reuse)} tok</div></div>
     </div>
-    <div class="kpi-sub" style="margin-top:10px;">Databases: <span class="mono">${dbPills}</span> · Engine: <span class="mono">${esc(kb.engine)}</span></div>`;
+    <div class="kpi-sub" style="margin-top:10px;">Storage: ${dbPills} · Engine: <span class="mono">${esc(kb.engine)}</span></div>`;
 
   // Confirmation banner
   const cBanner = el("confirmBanner");
@@ -1286,8 +1373,8 @@ function render(data) {
     <tr>
       <td class="plain" style="white-space:nowrap;">${esc((r.ts || "").replace("T", " ").slice(0, 19))}</td>
       <td>${esc(r.session_id)}</td>
-      <td style="color:var(--avail)">${esc(r.tool)}</td>
-      <td class="plain">${esc(r.src)}</td>
+      <td class="plain" style="color:var(--avail);font-weight:600;">${esc(humanTool(r.tool))}</td>
+      <td class="plain">${esc(r.src === 'query_log' ? 'Call History' : 'Token Log')}</td>
       <td>${fmt(r.raw)}</td>
       <td style="color:var(--burnt)">${fmt(r.burnt)}</td>
       <td style="color:var(--saved)">${fmt(r.saved)}</td>
@@ -1351,25 +1438,25 @@ function inspectSemanticNode(nid) {
   const chipList = (list, dir) => list.length ? list.map(e => {
     const otherId = dir === "in" ? e.src_id : e.dst_id;
     const on = byId[otherId];
-    return `<button class="rel-chip" data-hop="${esc(otherId)}">${esc(e.relation)} ${dir === 'in' ? '←' : '→'} <b>${esc(on ? on.label : otherId)}</b></button>`;
+    return `<button class="rel-chip" data-hop="${esc(otherId)}">${esc(humanRel(e.relation))} ${dir === 'in' ? '←' : '→'} <b>${esc(on ? humanNodeLabel(on) : otherId)}</b></button>`;
   }).join("") : `<span class="kpi-sub">None</span>`;
   const badges = [
-    `<span class="tag ${node.scope === 'global' ? 'global' : 'repo'}">${esc(node.scope)}</span>`,
-    `<span class="tag kind">${esc(node.node_type)}</span>`,
+    `<span class="tag ${node.scope === 'global' ? 'global' : 'repo'}">${esc(humanDb(node.scope))}</span>`,
+    `<span class="tag kind">${esc(humanType(node.node_type))}</span>`,
     node.est_tokens > 0 ? `<span class="tag ${node.node_type==='schema'?'stale':'fresh'}">~${fmt(node.est_tokens)} tok</span>` : "",
   ].filter(Boolean).join("");
   const body = `
     <div>
-      <div class="dsec-lbl"><span>Semantic Detail</span><button data-copy-key="det" style="padding:3px 8px;font-size:11px;">Copy</button></div>
+      <div class="dsec-lbl"><span>Details</span><button data-copy-key="det" style="padding:3px 8px;font-size:11px;">Copy</button></div>
       <pre class="code-box">${esc(node.detail || node.label)}</pre>
     </div>
     <div class="stat-kv">
-      <div class="stat-box"><div class="stat-k">Node ID</div><div class="stat-v" style="font-size:12px;">${esc(node.id)}</div></div>
+      <div class="stat-box"><div class="stat-k">Category</div><div class="stat-v" style="font-size:13px;">${esc(humanType(node.node_type))} · ${esc(humanDb(node.scope))}</div></div>
       <div class="stat-box"><div class="stat-k">Est. Token Weight</div><div class="stat-v" style="font-size:13px;color:var(--burnt)">${fmt(node.est_tokens)} tok</div></div>
     </div>
     <div><div class="dsec-lbl"><span>Incoming Links (${inc.length})</span></div><div>${chipList(inc, "in")}</div></div>
     <div><div class="dsec-lbl"><span>Outgoing Links (${out.length})</span></div><div>${chipList(out, "out")}</div></div>`;
-  openDrawer(node.label, badges, body, { det: node.detail || node.label });
+  openDrawer(humanNodeLabel(node), badges, body, { det: node.detail || node.label });
   el("drawerBody").querySelectorAll("[data-hop]").forEach(btn =>
     btn.addEventListener("click", () => inspectSemanticNode(btn.dataset.hop))
   );
@@ -1404,10 +1491,10 @@ function renderSemantics() {
   const symCount = nc.symbol || 0;
   el("semSummary").textContent = `${(d.nodes||[]).length} nodes · ${(d.edges||[]).length} edges`;
   el("semStrip").innerHTML = `
-    <div class="tok-stat"><div class="tok-stat-k">Tool Schema Burn</div><div class="tok-stat-v" style="color:var(--burnt)">${fmt(d.schema_tokens_total)}</div><div class="tok-stat-s">est. tok/turn across ${nc.schema || 0} MCP schemas</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Tool Spec Cost</div><div class="tok-stat-v" style="color:var(--burnt)">${fmt(d.schema_tokens_total)}</div><div class="tok-stat-s">est. tok/turn across ${nc.schema || 0} tool specs</div></div>
     <div class="tok-stat"><div class="tok-stat-k">Repo Files Mapped</div><div class="tok-stat-v" style="color:var(--avail)">${fmt(fileCount)}</div><div class="tok-stat-s">~${fmt(d.file_tokens_total)} full-file tok if read raw</div></div>
-    <div class="tok-stat"><div class="tok-stat-k">Code Symbols</div><div class="tok-stat-v" style="color:var(--saved)">${fmt(symCount)}</div><div class="tok-stat-s">indexed in SQLite semantic_nodes</div></div>
-    <div class="tok-stat"><div class="tok-stat-k">Data Links (Edges)</div><div class="tok-stat-v" style="color:var(--kb)">${fmt((d.edges||[]).length)}</div><div class="tok-stat-s">saved relationships in semantic_edges</div></div>`;
+    <div class="tok-stat"><div class="tok-stat-k">Code Symbols</div><div class="tok-stat-v" style="color:var(--saved)">${fmt(symCount)}</div><div class="tok-stat-s">saved inside Map Items</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Data Links</div><div class="tok-stat-v" style="color:var(--kb)">${fmt((d.edges||[]).length)}</div><div class="tok-stat-s">saved inside Map Connections</div></div>`;
 
   const byT = t => (d.nodes || []).filter(n => n.node_type === t);
   let cols;
@@ -1453,8 +1540,8 @@ function renderSemantics() {
     <div class="sem-col">
       <div class="exp-col-lbl">${esc(title)} (${list.length})</div>
       ${list.map(n => `<button class="snode" data-nid="${esc(n.id)}">
-        <div class="snode-t"><span><i class="dot" style="background:${colColor[n.node_type]||'var(--muted)'}"></i>${esc(n.label)}</span>${n.est_tokens > 0 ? `<span class="mono" style="font-size:10.5px;color:${n.node_type==='schema'?'var(--burnt)':'var(--saved)'}">~${fmt(n.est_tokens)}</span>` : ''}</div>
-        <div class="snode-m">${esc(n.node_type)} · ${esc(n.scope)}</div>
+        <div class="snode-t"><span><i class="dot" style="background:${colColor[n.node_type]||'var(--muted)'}"></i>${esc(humanNodeLabel(n))}</span>${n.est_tokens > 0 ? `<span class="mono" style="font-size:10.5px;color:${n.node_type==='schema'?'var(--burnt)':'var(--saved)'}">~${fmt(n.est_tokens)}</span>` : ''}</div>
+        <div class="snode-m">${esc(humanType(n.node_type))} · ${esc(humanDb(n.scope))}</div>
       </button>`).join("") || `<div class="kpi-sub">None</div>`}
     </div>`).join("");
   el("semGrid").querySelectorAll(".snode").forEach(btn =>
@@ -1467,9 +1554,9 @@ function renderSemantics() {
   const sMax = Math.max(1, ...schemas.map(s => Number(s.est_tokens || 0)));
   el("semSchemaBars").innerHTML = schemas.map(sc => `
     <button class="hbar-btn" data-snid="${esc(sc.id)}">
-      <div class="hbar-top"><span class="mono">${esc(sc.label.replace(' schema',''))}</span><span class="mono" style="color:var(--burnt);">~${fmt(sc.est_tokens)} tok</span></div>
+      <div class="hbar-top"><span>${esc(humanTool(sc.label.replace(/ schema$/i,'')))}</span><span class="mono" style="color:var(--burnt);">~${fmt(sc.est_tokens)} tok</span></div>
       <div class="bar-track" style="margin-top:0;height:6px;"><div style="width:${Math.max(4, (sc.est_tokens/sMax)*100)}%;background:var(--burnt);height:100%;border-radius:999px;"></div></div>
-    </button>`).join("") || `<div class="kpi-sub">Click Sync Graph to measure MCP tool schemas.</div>`;
+    </button>`).join("") || `<div class="kpi-sub">Click Sync Graph to measure tool specs.</div>`;
   el("semSchemaBars").querySelectorAll("[data-snid]").forEach(btn =>
     btn.addEventListener("click", () => inspectSemanticNode(btn.dataset.snid))
   );
