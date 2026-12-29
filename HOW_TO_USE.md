@@ -115,6 +115,30 @@ export TOKEN_SHIELD_OPENAI_MODEL="your-model-id"
 token-shield local "Summarize this diff in 3 bullets" --stdin --backend openai_compat < diff.txt
 ```
 
+### Carry Forward Repo Knowledge Across ALL Sessions & Hosts (Learn Once!)
+Instead of burning 50K–100K tokens re-explaining your repo in every new Claude, Gemini, Copilot, or Kiro session, persist verified understanding into `.token-shield/kb.json`:
+
+```bash
+# 1. Seed the Knowledge Base once (uses repo_map + optional 0-cloud-token local worker)
+token-shield kb bootstrap --root /path/to/repo
+
+# 2. Save any non-obvious fact, gotcha, or command with SHA-256 source-file tracking
+token-shield kb save auth-flow "verify() validates HS256 bearer tokens in AuthMiddleware" \
+  --topic auth --kind arch --files src/auth.py --tokens-burnt 12000 --host claude
+
+# 3. Start ANY future session (Claude / Gemini / Copilot / Kiro) with the tiny card:
+token-shield kb brief --root /path/to/repo --host kiro
+# -> Outputs [FRESH] (trust immediately — 0 re-reads!) or [STALE: auth.py] (re-read ONLY that file!)
+
+# 4. Recall topic-specific understanding anytime
+token-shield kb recall "auth" --host gemini
+
+# 5. Remove outdated knowledge
+token-shield kb delete auth-flow
+```
+
+*(Tip: `.token-shield/kb.json` contains concise summaries, relative paths, and 12-char file hashes — no secrets — so you can keep it per-machine or commit it so your whole team shares the same AI knowledge base!)*
+
 ### Refresh a compact session checkpoint
 ```bash
 token-shield handoff --out HANDOFF.md

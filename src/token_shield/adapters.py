@@ -39,12 +39,12 @@ animation-toolkits/
 """
 
 CORE_RULES = """# token-shield Core Rules (keep <= 40 lines to save prompt tokens every turn)
-1. Call `repo_map` before reading unfamiliar directories — never bulk-read whole files.
-2. Call `read_slice(path, start, end)` instead of dumping full files; skip re-reading `UNCHANGED` slices.
-3. Wrap noisy builds/tests (`mvn`, `pytest`, `npm`, `ffmpeg`, `blender`) with `run_compact`.
-4. Offload log summaries, JSON extraction, commit msgs & diff triage to `local_worker` (Ollama qwen2.5:7b -> Gemini fallback).
-5. Disable idle MCP servers so unused tool schemas are not sent on every turn.
-6. Every ~15-20 turns, save a <= 40-line `HANDOFF.md` and start a fresh chat instead of carrying stale history.
+1. START EVERY SESSION by calling `kb_brief` — reuse verified repo understanding instead of re-learning it.
+2. When you discover a non-obvious fact, command, arch note, or gotcha, call `kb_save` with `source_files` + `tokens_burnt`.
+3. Only re-read files flagged `[STALE]` by `kb_brief`/`kb_recall`; call `repo_map` before reading unfamiliar dirs.
+4. Call `read_slice(path, start, end)` instead of dumping full files; skip `UNCHANGED` cached slices.
+5. Wrap noisy builds/tests (`mvn`, `pytest`, `npm`, `ffmpeg`, `blender`) with `run_compact`.
+6. Offload summaries, JSON extract, commit msgs & diff triage to `local_worker`; disable idle MCP servers.
 """
 
 JAVA_RULES = """# Java / Spring / Middleware Guidelines (loaded only on *.java files)
@@ -66,14 +66,13 @@ description: >-
   HANDOFF.md checkpoint.
 ---
 
-# token-shield Workflow (Target: Up to 95%+ Cloud-Token Reduction on Context-Heavy Tasks)
-1. Block noise first: ensure `.claudeignore`/`.geminiignore`/`.copilotignore`/`.kiroignore` exclude media, renders, build artifacts, and secrets.
-2. Index symbols first: call `repo_map(root)` instead of bulk-reading files (up to ~97% smaller).
-3. Read cached slices: call `read_slice(path, start_line, end_line)` — repeated unchanged reads return `UNCHANGED` (~23 tokens).
-4. Compact noisy commands: call `run_compact(command)` so raw logs archive to `~/.token-shield/logs/` and only errors + tail enter context.
-5. Offload grunt work: call `local_worker(task, file_path)` to route via Ollama (`qwen2.5:7b`), any OpenAI-compatible local/fast endpoint (LM Studio, vLLM, llama.cpp, OpenRouter, Groq, DeepSeek, Inkling), or Gemini (`gemini-helium`).
-6. Disable idle MCP servers & reset sessions every ~15-20 turns using a <=40-line `HANDOFF.md`.
-7. Measure real savings: call `get_stats()` or run `token-shield stats`.
+# token-shield Workflow (Carry Forward Understanding + Up to 95%+ Cloud-Token Reduction)
+1. Start lean: call `kb_brief()` FIRST so verified architecture, commands, and gotchas carry forward from earlier sessions (`[FRESH]` = trust it, `[STALE]` = re-read only that modified file!).
+2. Persist once: whenever you burn tokens discovering a non-obvious fact or trap, call `kb_save(key, summary, source_files=[...], tokens_burnt=...)` so future sessions across ALL 4 hosts never re-burn those tokens.
+3. Block noise: keep `.claudeignore`/`.geminiignore`/`.copilotignore`/`.kiroignore` excluding binaries, renders, media & secrets.
+4. Index & slice: call `repo_map(root)` (up to ~97.3% smaller) and `read_slice(path, start_line, end_line)` (SHA-256 cached).
+5. Compact logs & offload grunt work: use `run_compact(command)` and `local_worker(task, file_path)` (Ollama / OpenAI-compat / Gemini).
+6. Measure carry-forward ROI: call `get_stats()` or run `token-shield stats`.
 """
 
 HANDOFF_STEERING = """---
@@ -171,7 +170,7 @@ def init_workspace(target_dir: str | Path, hosts: list[str] | None = None, overw
                 "token-shield": {
                     **_mcp_entry("kiro", python_exe, src_path),
                     "disabled": False,
-                    "autoApprove": ["repo_map", "read_slice", "get_stats"],
+                    "autoApprove": ["kb_brief", "kb_recall", "repo_map", "read_slice", "get_stats"],
                 }
             }
         }

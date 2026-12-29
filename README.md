@@ -18,7 +18,7 @@
 
 ---
 
-## The 6-Lever "95% Target" Playbook (Works With Any Model)
+## The 7-Lever "95% Target" Playbook (Works With Any Model)
 
 | # | Lever | What It Cuts | Works With |
 | ---: | --- | --- | --- |
@@ -27,7 +27,8 @@
 | **3** | **`read_slice()`** (SHA-256 cached ranges) | **~94.3%** on repeat reads (`423 → 24` est. tokens, `UNCHANGED`) | All models |
 | **4** | **`run_compact()`** (ANSI/progress/dupe filter + archived log) | **~94.3%** on repetitive logs (`706 → 40` est. tokens in our 203-line test) | All models |
 | **5** | **`local_worker()`** (Ollama / OpenAI-compat / Gemini) | **100% of frontier cloud tokens** on summaries, JSON extraction, diffs & commit msgs | **Any model** (Ollama, LM Studio, llama.cpp, vLLM, Inkling, Qwen, Llama, Groq, OpenRouter, Gemini, OpenAI, DeepSeek) |
-| **6** | **Tiny Rules + Idle-MCP Off + `HANDOFF.md` Reset** | Stops re-sending 100K+ stale history & unused MCP schemas on every turn | All 4 hosts |
+| **6** | **Persistent Knowledge Base (`.token-shield/kb.json`)** | **Learn once, reuse forever** across sessions & all 4 hosts (`[FRESH]` = trust it, `[STALE]` = re-read only changed file!) | All 4 hosts & models |
+| **7** | **Tiny Rules + Idle-MCP Off + `HANDOFF.md` Reset** | Stops re-sending 100K+ stale history & unused MCP schemas on every turn | All 4 hosts |
 
 ---
 
@@ -75,6 +76,11 @@ token-shield init /path/to/your-project --hosts all
 
 | CLI Command | MCP Tool | Purpose |
 | --- | --- | --- |
+| `token-shield kb bootstrap` | — | Seed `.token-shield/kb.json` once from `repo_map` + local worker |
+| `token-shield kb brief` | `kb_brief` | Load compact session-start card (`[FRESH]`/`[STALE]` hash tags) |
+| `token-shield kb save <k> "<sum>"` | `kb_save` | Persist verified fact, gotcha, arch note or command + origin token cost |
+| `token-shield kb recall [query]` | `kb_recall` | Retrieve matching entries & record carry-forward tokens saved |
+| `token-shield kb delete <k>` | `kb_delete` | Remove obsolete knowledge entries |
 | `token-shield init [dir] --hosts all` | — | Scaffold rules, ignores, hooks & MCP configs |
 | `token-shield run -- <cmd>` | `run_compact` | Archive raw stdout/stderr; return exit code + errors + tail |
 | `token-shield map [dir]` | `repo_map` | Index Python/JS/TS/Java/Kotlin/Go/Rust/C symbols only |

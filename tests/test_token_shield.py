@@ -119,8 +119,50 @@ class TestTokenShield(unittest.TestCase):
         self.assertEqual(len(resps), 4)
         self.assertEqual(resps[0]["result"]["serverInfo"]["name"], "token-shield")
         tool_names = [t["name"] for t in resps[1]["result"]["tools"]]
-        self.assertEqual(tool_names, ["run_compact", "repo_map", "read_slice", "local_worker", "get_stats"])
+        self.assertEqual(
+            tool_names,
+            ["kb_brief", "kb_save", "kb_recall", "kb_delete", "run_compact", "repo_map", "read_slice", "local_worker", "get_stats"],
+        )
         self.assertIn("Total Calls : 1", resps[3]["result"]["content"][0]["text"])
+
+    def test_kb_save_recall_staleness_and_carry_forward(self) -> None:
+        from token_shield import knowledge_store, telemetry
+        src = self.tmp_path / "auth.py"
+        src.write_text("def verify(tok): return True\n", encoding="utf-8")
+
+        saved = knowledge_store.kb_save(
+            key="auth-flow",
+            topic="auth",
+            kind="arch",
+            summary="verify() validates bearer tokens using HS256 secret.",
+            source_files=[str(src)],
+            tokens_burnt=12000,
+            root=self.tmp_path,
+            host="claude",
+        )
+        self.assertEqual(saved["action"], "saved")
+
+        # Simulated Session 2 in Kiro — source unchanged => FRESH + huge carry-forward savings!
+        brief = knowledge_store.kb_brief(root=self.tmp_path, host="kiro")
+        self.assertIn("[FRESH]", brief)
+        self.assertIn("auth-flow", brief)
+        self.assertIn("fresh=1 stale=0", brief)
+
+        # Modify source file -> Session 3 in Gemini sees STALE only on that fact!
+        src.write_text("def verify(tok): return tok.startswith('v2_')\n", encoding="utf-8")
+        recalled = knowledge_store.kb_recall(query="auth", root=self.tmp_path, host="gemini")
+        self.assertIn("[STALE: auth.py]", recalled)
+        self.assertIn("auth-flow", recalled)
+
+        # Confirm carry-forward savings tracked across sessions & hosts
+        stats = telemetry.summarize()
+        self.assertIn("kb_brief", stats["by_tool"])
+        self.assertIn("kb_recall", stats["by_tool"])
+        self.assertGreater(stats["saved_est_tokens"], 20000)
+
+        # Delete entry cleanly
+        self.assertTrue(knowledge_store.kb_delete("auth-flow", root=self.tmp_path))
+        self.assertFalse(knowledge_store.kb_delete("auth-flow", root=self.tmp_path))
 
     def test_local_worker_openai_compat_routing(self) -> None:
         from unittest import mock

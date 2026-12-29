@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import adapters, compactor, local_worker, mcp_server, repo_map, slice_cache, telemetry
+from . import adapters, compactor, knowledge_store, local_worker, mcp_server, repo_map, slice_cache, telemetry
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -69,6 +69,39 @@ def cmd_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_kb(args: argparse.Namespace) -> int:
+    act = args.kb_action
+    if act == "brief":
+        print(knowledge_store.kb_brief(args.root, max_chars=args.max_chars, host=args.host))
+        return 0
+    if act == "save":
+        files = [f.strip() for f in (args.files or "").split(",") if f.strip()]
+        res = knowledge_store.kb_save(
+            key=args.key,
+            summary=args.summary,
+            topic=args.topic,
+            kind=args.kind,
+            source_files=files,
+            tokens_burnt=args.tokens_burnt,
+            root=args.root,
+            host=args.host,
+        )
+        print(f"{res['action'].upper()} {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}")
+        return 0
+    if act == "recall":
+        print(knowledge_store.kb_recall(query=args.query, topic=args.topic, kind=args.kind, max_items=args.max_items, root=args.root, host=args.host))
+        return 0
+    if act == "bootstrap":
+        res = knowledge_store.kb_bootstrap(args.root, use_worker=not args.no_worker, backend=args.backend, host=args.host)
+        print(f"Bootstrapped {res['entries']} KB entry(ies) -> {res['kb_path']} (worker={res['worker_route']})")
+        return 0
+    if act == "delete":
+        ok = knowledge_store.kb_delete(args.key_or_id, root=args.root)
+        print("Deleted." if ok else "Entry not found.")
+        return 0 if ok else 1
+    return 2
+
+
 def cmd_handoff(args: argparse.Namespace) -> int:
     out_path = Path(args.out).expanduser().resolve()
     template = (
@@ -128,6 +161,48 @@ def main() -> None:
     pst = sub.add_parser("stats", help="Show estimated tokens saved")
     pst.add_argument("--json", action="store_true")
     pst.set_defaults(func=cmd_stats)
+
+    pkb = sub.add_parser("kb", help="Persistent cross-session Knowledge Base (.token-shield/kb.json)")
+    ksub = pkb.add_subparsers(dest="kb_action", required=True)
+
+    kb_b = ksub.add_parser("brief", help="Print compact session-start knowledge card")
+    kb_b.add_argument("--root", default=".")
+    kb_b.add_argument("--max-chars", type=int, default=1800)
+    kb_b.add_argument("--host", default="cli")
+    kb_b.set_defaults(func=cmd_kb)
+
+    kb_s = ksub.add_parser("save", help="Save/update a verified reusable fact")
+    kb_s.add_argument("key")
+    kb_s.add_argument("summary")
+    kb_s.add_argument("--topic", default="general")
+    kb_s.add_argument("--kind", choices=["fact", "arch", "gotcha", "command"], default="fact")
+    kb_s.add_argument("--files", default="", help="Comma-separated source file paths for SHA-256 staleness tracking")
+    kb_s.add_argument("--tokens-burnt", type=int, default=0)
+    kb_s.add_argument("--root", default=".")
+    kb_s.add_argument("--host", default="cli")
+    kb_s.set_defaults(func=cmd_kb)
+
+    kb_r = ksub.add_parser("recall", help="Search persisted knowledge entries")
+    kb_r.add_argument("query", nargs="?", default="")
+    kb_r.add_argument("--topic", default="")
+    kb_r.add_argument("--kind", default="")
+    kb_r.add_argument("--max-items", type=int, default=12)
+    kb_r.add_argument("--root", default=".")
+    kb_r.add_argument("--host", default="cli")
+    kb_r.set_defaults(func=cmd_kb)
+
+    kb_boot = ksub.add_parser("bootstrap", help="Seed KB once from repo_map + optional local_worker")
+    kb_boot.add_argument("--root", default=".")
+    kb_boot.add_argument("--no-worker", action="store_true")
+    kb_boot.add_argument("--backend", choices=["auto", "ollama", "openai_compat", "gemini"], default="auto")
+    kb_boot.add_argument("--host", default="cli")
+    kb_boot.set_defaults(func=cmd_kb)
+
+    kb_d = ksub.add_parser("delete", help="Delete an obsolete KB entry by key or id")
+    kb_d.add_argument("key_or_id")
+    kb_d.add_argument("--root", default=".")
+    kb_d.add_argument("--host", default="cli")
+    kb_d.set_defaults(func=cmd_kb)
 
     ph = sub.add_parser("handoff", help="Create a <= 40-line HANDOFF.md checkpoint")
     ph.add_argument("--out", default="HANDOFF.md")

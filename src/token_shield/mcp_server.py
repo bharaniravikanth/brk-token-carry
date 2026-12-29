@@ -7,11 +7,65 @@ import sys
 import traceback
 from typing import Any
 
-from . import __version__, compactor, local_worker, repo_map, slice_cache, telemetry
+from . import __version__, compactor, knowledge_store, local_worker, repo_map, slice_cache, telemetry
 
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
+    {
+        "name": "kb_brief",
+        "description": "FIRST CALL IN A NEW SESSION: Return a compact cached project knowledge card (architecture, commands, gotchas, verified facts) with FRESH/STALE file-hash tags so you never re-burn tokens re-learning the repo.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "root": {"type": "string", "default": "."},
+                "max_chars": {"type": "integer", "default": 1800},
+            },
+        },
+    },
+    {
+        "name": "kb_save",
+        "description": "Persist a compact verified fact, architecture insight, command, or gotcha into .token-shield/kb.json with SHA-256 source-file hashes and origin token cost so future sessions across ALL hosts reuse it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "description": "Stable slug key (e.g. 'auth-flow' or 'test-cmd')."},
+                "summary": {"type": "string", "description": "Atomic verified takeaway (<= 360 chars)."},
+                "topic": {"type": "string", "default": "general"},
+                "kind": {"type": "string", "enum": ["fact", "arch", "gotcha", "command"], "default": "fact"},
+                "source_files": {"type": "array", "items": {"type": "string"}},
+                "tokens_burnt": {"type": "integer", "default": 0, "description": "Approx tokens spent learning this fact once."},
+                "root": {"type": "string", "default": "."},
+            },
+            "required": ["key", "summary"],
+        },
+    },
+    {
+        "name": "kb_recall",
+        "description": "Search persisted cross-session knowledge entries by query, topic, or kind, returning FRESH/STALE status and recording carry-forward tokens saved.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": ""},
+                "topic": {"type": "string", "default": ""},
+                "kind": {"type": "string", "default": ""},
+                "max_items": {"type": "integer", "default": 12},
+                "root": {"type": "string", "default": "."},
+            },
+        },
+    },
+    {
+        "name": "kb_delete",
+        "description": "Delete an obsolete knowledge entry by key or id.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key_or_id": {"type": "string"},
+                "root": {"type": "string", "default": "."},
+            },
+            "required": ["key_or_id"],
+        },
+    },
     {
         "name": "run_compact",
         "description": "Run a shell command, archive the full raw log locally, and return only exit code, unique error/warning lines, and a compact tail to save context tokens.",
@@ -53,7 +107,7 @@ TOOLS = [
     },
     {
         "name": "local_worker",
-        "description": "Offload summarization, JSON extraction, commit messages, or log triage to local Ollama (qwen2.5:7b) first, with optional Gemini API fallback.",
+        "description": "Offload summarization, JSON extraction, commit messages, or log triage to Ollama (0 cloud tokens), any OpenAI-compatible server, or Gemini fallback.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -67,13 +121,38 @@ TOOLS = [
     },
     {
         "name": "get_stats",
-        "description": "Show estimated tokens saved across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.",
+        "description": "Show estimated tokens saved (including KB carry-forward reuse!) across Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
 
 
 def _call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
+    if name == "kb_brief":
+        return knowledge_store.kb_brief(args.get("root", "."), max_chars=int(args.get("max_chars", 1800))), False
+    if name == "kb_save":
+        res = knowledge_store.kb_save(
+            key=args["key"],
+            summary=args["summary"],
+            topic=args.get("topic", "general"),
+            kind=args.get("kind", "fact"),
+            source_files=args.get("source_files"),
+            tokens_burnt=int(args.get("tokens_burnt", 0)),
+            root=args.get("root", "."),
+        )
+        return f"{res['action'].upper()} {res['entry']['id']} ({res['entry']['key']}) -> {res['kb_path']}", False
+    if name == "kb_recall":
+        out = knowledge_store.kb_recall(
+            query=args.get("query", ""),
+            topic=args.get("topic", ""),
+            kind=args.get("kind", ""),
+            max_items=int(args.get("max_items", 12)),
+            root=args.get("root", "."),
+        )
+        return out, False
+    if name == "kb_delete":
+        ok = knowledge_store.kb_delete(args["key_or_id"], root=args.get("root", "."))
+        return ("Deleted." if ok else "Entry not found."), not ok
     if name == "run_compact":
         res = compactor.run_compact(
             args["command"],
@@ -83,16 +162,14 @@ def _call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
         )
         return res["output"], res["exit_code"] != 0
     if name == "repo_map":
-        out = repo_map.build_repo_map(args.get("root", "."), max_files=int(args.get("max_files", 80)))
-        return out, False
+        return repo_map.build_repo_map(args.get("root", "."), max_files=int(args.get("max_files", 80))), False
     if name == "read_slice":
-        out = slice_cache.read_slice(
+        return slice_cache.read_slice(
             args["path"],
             start_line=int(args.get("start_line", 1)),
             end_line=int(args.get("end_line", 120)),
             force=bool(args.get("force", False)),
-        )
-        return out, False
+        ), False
     if name == "local_worker":
         res = local_worker.run_local_worker(
             task=args["task"],
