@@ -16,6 +16,17 @@ Every AI coding tool runs into the same annoying problem. You start a fresh chat
 I built `brk-token-carry` to sit quietly between your editor and your repo. It works across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro** — and you can even export a short card for web chats that don't support MCP at all. There are no pip installs, no Maven dependencies, no npm packages, no crates, no Go modules, and no Ruby gems. Pick **Python, Java 21, Go, Rust, Node.js, or Ruby** — all six talk to the exact same files and SQLite databases on disk.
 
 <p align="center">
+  <a href="https://github.com/bharaniravikanth/brk-token-carry/releases/download/explainer-v1/brk-token-carry-explainer.mp4">
+    <img src="assets/explainer-poster.png" alt="Watch the 4:28 brk-token-carry walkthrough video (1080p, voiced)" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/bharaniravikanth/brk-token-carry/releases/download/explainer-v1/brk-token-carry-explainer.mp4">Watch the full 4:28 voiced walkthrough (1080p MP4)</a></b> · <a href="https://github.com/bharaniravikanth/brk-token-carry/releases/tag/explainer-v1">Release notes</a><br/>
+  <sub>0:00 Morning tax · 0:22 Stdio MCP · 0:37 <code>repo_map</code> · 1:01 <code>read_slice</code> · 1:29 <code>run_compact</code> · 1:48 SQLite memory · 2:19 Six runtimes · 2:45 Host configs · 3:22 Token Board &amp; Neural Filament Atlas · 3:48 <code>local_worker</code> &amp; honest math · 4:11 Wrap-up</sub>
+</p>
+
+<p align="center">
   <img src="assets/brk-token-carry-architecture.svg" alt="brk-token-carry Architecture Diagram" width="100%" />
 </p>
 
