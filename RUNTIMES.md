@@ -1,35 +1,30 @@
-# Multi-Runtime Installation & Configuration Guide (Python · Java 21 · Go · Rust)
+# Installing and configuring Python, Java 21, Go, and Rust
 
-`token-shield` ships **4 zero-external-dependency runtimes** implementing the **exact same 10 stdio JSON-RPC 2.0 MCP tools** and sharing the **exact same state files** (`.token-shield/kb.json`, `~/.token-shield/global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, `logs/`).
+All four runtimes in this repo expose the exact same 10 MCP tools over stdio JSON-RPC 2.0 and share the exact same files: `.token-shield/kb.json`, `~/.token-shield/global_kb.json`, `slice_cache.json`, `telemetry.jsonl`, and `logs/`.
 
-You can run **all 4 hosts** (Claude Code, Gemini CLI / Antigravity, GitHub Copilot, AWS Kiro) on **Python, Java, Go, or Rust** — or mix & match freely across tools without losing a single Knowledge Base entry.
+You can pick one runtime for everything, or run Java in Kiro, Rust in Copilot, Go in Claude Code, and Python in Antigravity. They won't step on each other.
 
----
+## 1. Which one should you pick?
 
-## 1. Runtime Comparison
+| Runtime | Artifact | Warm startup (M3 Pro) | External deps | HTTPS worker call | Good fit |
+| --- | --- | --- | --- | --- | --- |
+| **Python 3.10+** | editable pkg | ~61 ms | none | built-in `urllib` | Easiest to tweak; includes `init` and `install-global` |
+| **Java 21+** | `token-shield.jar` (42 KB) | ~28 ms | none (`javac` + `jar`) | built-in `HttpClient` | Java/Spring shops where Python isn't allowed |
+| **Go 1.22+** | `bin/token-shield` (9.6 MB) | ~4.8 ms | none | built-in `net/http` | One static binary you can copy onto any box |
+| **Rust 1.78+** | `bin/token-shield` (868 KB) | ~2.5 ms | none | `TcpStream` (HTTP) / `curl` (HTTPS) | Tiny native binary and fastest startup |
 
-| Runtime | Source Dir | Build Artifact | Warm Startup *(M3 Pro)* | External Deps | HTTPS Worker Transport | Best For |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Python 3.10+** | `src/token_shield/` | Editable install (`pip install -e .`) | ~61 ms | None (stdlib) | Built-in `urllib` + TLS | Fastest setup & includes `init` / `install-global` |
-| **Java 21+** | `runtimes/java/` | `runtimes/java/build/token-shield.jar` (42 KB) | ~28 ms | None (`javac` + `jar`, no Maven needed) | Built-in `java.net.http.HttpClient` | Java/Spring Boot teams & JDK-only machines |
-| **Go 1.22+** | `runtimes/go/` | `runtimes/go/bin/token-shield` (9.6 MB static) | ~4.8 ms | None (zero `require` in `go.mod`) | Built-in `net/http` + `crypto/tls` | Single portable static binary, cross-compile anywhere |
-| **Rust 1.78+** | `runtimes/rust/` | `runtimes/rust/bin/token-shield` (868 KB native) | ~2.5 ms | None (zero `[dependencies]` in `Cargo.toml`) | Pure `TcpStream` for local HTTP + system `curl` for HTTPS | Smallest binary & fastest cold startup |
+Why Rust calls `curl` for HTTPS: Rust's standard library does not ship TLS, and I wanted zero crates.io downloads so `./runtimes/rust/build.sh` works offline. Local Ollama and local OpenAI-compatible servers use plain `TcpStream` with no external tools. Only remote `https://` API calls invoke `curl` (already installed on macOS, Linux, and Windows 10/11).
 
-*(Note on Rust HTTPS: Rust `std` does not bundle TLS. Local Ollama / local LM Studio / vLLM use pure Rust `std::net::TcpStream` with zero external tools; remote HTTPS APIs (`anthropic`, `gemini`, remote `openai_compat`) invoke the OS `curl` binary preinstalled on macOS, Linux, and Windows 10/11.)*
-
----
-
-## 2. Installing Each Toolchain
+## 2. Install the compilers
 
 ### macOS (Homebrew)
 ```bash
-# Pick any or all:
-brew install python@3.12     # Python (often already installed)
-brew install openjdk@21      # Java 21 (keg-only; add PATH below)
-brew install go              # Go
-brew install rust            # Rust (rustc + cargo)
+brew install python@3.12     # if not already present
+brew install openjdk@21      # keg-only on Homebrew — add PATH below
+brew install go
+brew install rust
 
-# For Java 21 on Apple Silicon (adds java & javac to PATH):
+# Put Homebrew Java 21 on your PATH
 echo 'export PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
 ```
@@ -39,9 +34,9 @@ source ~/.zshrc
 sudo apt update
 sudo apt install -y python3 python3-pip openjdk-21-jdk golang-go cargo rustc curl
 ```
-*(Or use [rustup](https://rustup.rs) and the official [go.dev](https://go.dev/dl/) tarball for the latest Go/Rust releases.)*
+If your distro packages an older Go or Rust, grab the current tarball from [go.dev/dl](https://go.dev/dl/) or install via [rustup.rs](https://rustup.rs).
 
-### Windows 10/11 (`winget`)
+### Windows 10 / 11 (`winget`)
 ```powershell
 winget install Python.Python.3.12
 winget install EclipseAdoptium.Temurin.21.JDK
@@ -49,7 +44,7 @@ winget install GoLang.Go
 winget install Rustlang.Rustup
 ```
 
-### Verify Installed Versions
+### Sanity check
 ```bash
 python3 --version
 java -version && javac -version
@@ -57,11 +52,8 @@ go version
 rustc --version && cargo --version
 ```
 
----
+## 3. Build what you need
 
-## 3. Building Each Runtime (Zero Internet Downloads)
-
-Clone the repository once:
 ```bash
 git clone https://github.com/bharaniravikanth/token-shield.git
 cd token-shield
@@ -73,14 +65,14 @@ pip install -e .
 python3 -m unittest discover -s tests -v
 ```
 
-### Java 21 (No Maven / Gradle Required)
+### Java 21 (no Maven or Gradle needed)
 ```bash
 chmod +x runtimes/java/build.sh
 ./runtimes/java/build.sh
-# Smoke test:
 java -jar runtimes/java/build/token-shield.jar version
 ```
-*(On Windows PowerShell:)*
+
+Windows PowerShell:
 ```powershell
 mkdir runtimes\java\build\classes -Force
 javac --release 21 -d runtimes\java\build\classes runtimes\java\src\tokenshield\*.java
@@ -91,50 +83,49 @@ jar --create --file runtimes\java\build\token-shield.jar --main-class tokenshiel
 ```bash
 chmod +x runtimes/go/build.sh
 ./runtimes/go/build.sh
-# Smoke test:
 ./runtimes/go/bin/token-shield version
 ```
-*(On Windows PowerShell: `cd runtimes\go; go build -o bin\token-shield.exe ./cmd/token-shield`)*
+
+Windows PowerShell:
+```powershell
+cd runtimes\go
+go build -o bin\token-shield.exe ./cmd/token-shield
+```
 
 ### Rust
 ```bash
 chmod +x runtimes/rust/build.sh
 ./runtimes/rust/build.sh
-# Smoke test:
 ./runtimes/rust/bin/token-shield version
 ```
-*(Uses `cargo build --release` when `cargo` is present, or raw `rustc --edition=2021 -O` if only `rustc` is installed.)*
+The script runs `cargo build --release` when `cargo` is available, or falls back to `rustc --edition=2021 -O`.
 
----
+## 4. Wire up your AI tools automatically
 
-## 4. One-Command Configuration (`init` & `install-global`)
-
-Use the `--runtime` flag to wire **Claude Code, Gemini CLI / Antigravity, GitHub Copilot, and AWS Kiro** to whichever runtime you built:
+The Python CLI handles generating configs for all four runtimes:
 
 ```bash
-# Preview global install with Java 21 (no files written)
+# Preview first
 token-shield install-global --hosts all --runtime java --dry-run
 
-# Apply globally (non-destructive merge + *.token-shield.bak backups!)
+# Write configs globally (existing files get .token-shield.bak backups)
 token-shield install-global --hosts all --runtime java
-# Or switch anytime:
+# Switch anytime:
 token-shield install-global --hosts all --runtime go
 token-shield install-global --hosts all --runtime rust
 token-shield install-global --hosts all --runtime python
 
-# Per-repo scaffolding with chosen runtime:
+# Or per-repo only:
 token-shield init /path/to/my-service --hosts all --runtime rust
+
+# Or mix runtimes per editor:
+token-shield install-global --hosts kiro --runtime java
+token-shield install-global --hosts claude --runtime go
 ```
 
-*(Prefer per-host runtimes? Run e.g. `token-shield install-global --hosts kiro --runtime java` and `token-shield install-global --hosts claude --runtime rust`!)*
+## 5. Manual MCP JSON snippets
 
----
-
-## 5. Manual MCP JSON Snippets (Copy-Paste)
-
-Replace `/ABS/PATH/TO/token-shield` with your clone path (and on macOS Homebrew Java use `/opt/homebrew/opt/openjdk@21/bin/java`).
-
-### Server Entry by Runtime
+If you prefer editing your config by hand, replace `/ABS/PATH/TO/token-shield` with your clone location. (On macOS with Homebrew OpenJDK 21, use `/opt/homebrew/opt/openjdk@21/bin/java`.)
 
 **Python**
 ```json
@@ -175,44 +166,36 @@ Replace `/ABS/PATH/TO/token-shield` with your clone path (and on macOS Homebrew 
 }
 ```
 
-### Where to Put It Per Host
+### Where each editor reads it
 
-| Host | Global File | Per-Repo File | Top JSON Key | Extra Fields |
+| Editor | Global path | Repo path | Top key | Extra fields |
 | --- | --- | --- | --- | --- |
 | **Claude Code** | `~/.claude.json` | `.mcp.json` | `mcpServers` | — |
 | **Gemini CLI** | `~/.gemini/settings.json` | `.gemini/settings.json` | `mcpServers` | — |
 | **Antigravity** | `~/.gemini/config/mcp_config.json` | `.agents/mcp.gemini.example.json` | `mcpServers` | — |
 | **GitHub Copilot (VS Code)** | `~/Library/Application Support/Code/User/mcp.json` *(macOS)* / `~/.config/Code/User/mcp.json` *(Linux)* / `%APPDATA%\Code\User\mcp.json` *(Win)* | `.vscode/mcp.json` | `servers` | `"type": "stdio"` |
-| **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` | `"disabled": false, "autoApprove": ["kb_brief","kb_recall","kb_export","repo_map","read_slice","get_stats"]` |
+| **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` | `"disabled": false`, `"autoApprove": ["kb_brief","kb_recall","kb_export","repo_map","read_slice","get_stats"]` |
 
----
+## 6. Installing the skill file
 
-## 6. Installing the Reusable `SKILL.md`
+The standalone skill lives at [skills/token-shield/SKILL.md](skills/token-shield/SKILL.md).
+- Copy it to `~/.gemini/config/skills/token-shield/SKILL.md` for global Antigravity use (done automatically by `install-global --hosts gemini`).
+- Copy it to `.agents/skills/token-shield/SKILL.md` for a single workspace (done by `init --hosts gemini`).
+- Claude Code, Kiro, and Copilot pick up their short rules via `CLAUDE.md`, `.kiro/steering/`, and `.github/copilot-instructions.md`.
 
-The canonical skill definition lives at **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**:
-- **Antigravity global skill:** copy to `~/.gemini/config/skills/token-shield/SKILL.md` (done automatically by `install-global --hosts gemini`)
-- **Workspace skill:** copy to `.agents/skills/token-shield/SKILL.md` (done automatically by `init --hosts gemini`)
-- **Claude Code global rules:** managed block inside `~/.claude/CLAUDE.md`
-- **AWS Kiro global steering:** `~/.kiro/steering/token-shield.md` (`inclusion: always`)
-- **GitHub Copilot:** `.github/copilot-instructions.md` + `.github/instructions/{java,ts}.instructions.md`
-
----
-
-## 7. Quick CLI Examples Across Runtimes
+## 7. Quick cross-runtime smoke test
 
 ```bash
-# Java 21 runtime indexing a Spring Boot repo
+# Map a Spring Boot repo with Java
 java -jar runtimes/java/build/token-shield.jar map /path/to/spring-app
 
-# Go runtime compacting noisy Maven / Go tests
+# Compact Go tests with Go
 ./runtimes/go/bin/token-shield run -- go test ./...
 
-# Rust runtime saving a GLOBAL fact read later by Python/Java/Go
-./runtimes/rust/bin/token-shield kb save api-style "Use RFC 7807 ProblemDetail for REST errors." --scope global --tokens-burnt 4000
-
-# Python runtime exporting a Markdown Knowledge Card for any web chat
+# Save a global rule from Rust, then read it from Python/Java/Go
+./runtimes/rust/bin/token-shield kb save api-errors "Use RFC 7807 ProblemDetail for REST errors." --scope global --tokens-burnt 4000
 token-shield kb export --scope both
 
-# Shared telemetry across ALL 4 runtimes & ALL 4 hosts
+# Combined savings across every runtime and host
 token-shield stats
 ```

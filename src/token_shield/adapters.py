@@ -76,23 +76,28 @@ TS_RULES = """# TypeScript / React Guidelines (loaded only on *.ts/*.tsx files)
 SKILL_MD = """---
 name: token-shield
 description: >-
-  Reduce LLM input/output tokens and carry forward a persistent Repo + Global Knowledge Base across
-  Claude Code, Gemini CLI / Antigravity, GitHub Copilot, and AWS Kiro — powered by your choice of
-  Python, Java 21, Go, or Rust zero-dependency MCP runtime. Use when starting a session, saving or
-  recalling cross-session knowledge, compacting Maven/Gradle/Cargo/Go/pytest logs, mapping a repo,
-  reading cached line slices, or offloading boilerplate/JSON tasks to Ollama, OpenAI-compat,
-  Anthropic Haiku 5.5, or Gemini Helium.
+  Cuts wasted LLM tokens and carries forward saved repo/global notes across Claude Code, Gemini CLI /
+  Antigravity, GitHub Copilot, and AWS Kiro. Runs on Python, Java 21, Go, or Rust with zero external
+  dependencies. Use when starting a session, saving/searching project notes, compacting build/test
+  logs, mapping a repo before reading files, reading cached line slices, or handing small tasks to
+  Ollama, OpenAI-compatible servers, Anthropic Haiku 5.5, or Gemini Helium.
 ---
 
-# token-shield Workflow (4 Runtimes · 4 Hosts · All Models)
-1. Start lean: call `kb_brief(scope="both")` FIRST so verified repo + global knowledge carries forward (`[FRESH]` = trust it, `[STALE]` = re-read only that modified file!).
-2. Persist once: call `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)` so future sessions across ALL 4 hosts and ALL 4 runtimes never re-burn those tokens.
-3. Non-MCP / web chats: call `kb_export(scope="both")` for a compact copy-pasteable Markdown Knowledge Card.
-4. Block noise: keep `.claudeignore`/`.geminiignore`/`.copilotignore`/`.kiroignore` excluding binaries, renders, media & secrets.
-5. Index & slice: call `repo_map(root)` (Java/Spring annotations, Go funcs/types, Rust fn/struct/trait/impl, Python AST, JS/TS) and `read_slice(path, start_line, end_line)` (SHA-256 cached).
-6. Compact logs & offload grunt work: use `run_compact(command)` (strips ANSI, progress, and Spring/JDK reflection noise) and `local_worker(task, file_path)` (Ollama / OpenAI-compat / Anthropic / Gemini).
-7. Switch runtime anytime without losing data: `python`, `java`, `go`, and `rust` all read/write the exact same `.token-shield/kb.json`, `~/.token-shield/global_kb.json`, `slice_cache.json`, and `telemetry.jsonl`.
-8. Measure ROI: call `get_stats()` or run `token-shield stats`.
+# token-shield
+
+Keep context small and don't re-learn the same codebase twice.
+
+1. Call `kb_brief(scope="both")` first. Trust `[FRESH]` lines; only re-read files listed under `[STALE]`.
+2. When you work out a non-obvious command, endpoint, or gotcha, save a short note via `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)`.
+3. For web chats without MCP support, run `kb_export(scope="both")` and paste the short Markdown card.
+4. Keep `.claudeignore`, `.geminiignore`, `.copilotignore`, and `.kiroignore` blocking binaries, media, `target/`, `build/`, `node_modules/`, and `.env*`.
+5. Run `repo_map(root)` before opening unfamiliar folders (Python, Java/Spring annotations, Kotlin, Go, Rust, JS/TS, C/C++).
+6. Read targeted ranges with `read_slice(path, start_line, end_line)`. Repeated unchanged slices return `UNCHANGED (cached sha256=...)`.
+7. Wrap noisy commands (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`.
+8. Hand off summaries, JSON extraction, and commit messages to `local_worker(task, file_path)` (Ollama -> OpenAI-compat -> Anthropic -> Gemini).
+9. Run `get_stats()` to check rough token savings across hosts and runtimes.
+
+All 4 runtimes (Python, Java 21, Go, Rust) share the same 10 tools and state files.
 """
 
 HANDOFF_STEERING = """---

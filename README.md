@@ -1,133 +1,123 @@
 # token-shield
 
-**Zero-dependency multi-runtime MCP server & CLI (**Python · Java 21 · Go · Rust**) that cuts up to 95%+ of wasted cloud tokens AND shares a persistent Repo + Global Knowledge Base across Claude Code, Gemini CLI / Antigravity, GitHub Copilot, AWS Kiro, and *any* local or cloud model.**
+I got tired of watching Claude Code, Gemini, Copilot, and Kiro re-read the same files, dump 500-line Maven/test logs into chat, and forget everything I just spent tokens teaching them the moment I opened a new session.
+
+So I wrote a small local MCP server and CLI to sit in between. No pip packages, no Maven dependencies, no npm installs, no Go modules, no Rust crates. You can run it on **Python, Java 21, Go, or Rust**, and all four read and write the exact same local files.
 
 <p align="center">
-  <img src="assets/token-shield-architecture.svg" alt="token-shield v1.2 Architecture Diagram" width="100%" />
+  <img src="assets/token-shield-architecture.svg" alt="token-shield Architecture Diagram" width="100%" />
 </p>
 
----
+## What already exists (and why I still built this)
 
-## Measured Savings (Real Local Test Outputs)
+Plenty of tools tackle one slice of token waste:
+
+- **RTK** filters noisy terminal output in Rust.
+- **context-mode** sandboxes big tool outputs into SQLite.
+- **token-savior / ripwire** navigate code with AST/Tree-sitter instead of full-file reads.
+- **mcp-compressor** shrinks verbose MCP tool schemas.
+- **khalilmaaouni/token-shield** *(same name, unrelated repo)* audits Claude Code transcripts to show where spend went.
+
+I wanted one small thing that combined the parts I actually use every day — and did it without forcing a Python runtime onto a Java shop, or forcing a JVM onto someone who just wants a tiny binary.
+
+What makes this repo different:
+1. **Four zero-dependency runtimes, one shared state format.** Save a note from the Rust binary in Copilot; read it as `[FRESH]` from the Java 21 JAR in Kiro; get `[STALE: OrderController.java]` from Python in Antigravity after editing that file. Same 10 tools, same JSON files.
+2. **File-hash invalidation on saved knowledge.** Instead of trusting stale notes or re-reading an entire repo every morning, each saved entry stores 12-char SHA-256 hashes of its source files. When a file changes, only that note gets flagged.
+3. **Both repo and global memory.** Project architecture stays in `.token-shield/kb.json`. Personal/team rules (like logging format or commit style) live in `~/.token-shield/global_kb.json` and follow you across every repo and editor.
+4. **Works with web chats too.** `kb_export` prints a short Markdown card you can paste into any chat window that does not support MCP.
+
+## Numbers from my own machine
 
 <p align="center">
   <img src="assets/token-reduction-comparison.svg" alt="Measured Token Reduction Comparison" width="100%" />
 </p>
 
-> **Honest note on the 95% target:** No middleware can shrink a short novel question or final code patch by 95%. You *can* hit **90–97% cloud-token reduction** on real coding, debugging, log-triage, and multi-session repo workflows by stacking all 7 levers below (ignore gates + symbol indexing + SHA-256 slice caching + log compaction + **0-cloud-token local offload** + **Repo & Global KB carry-forward** + `HANDOFF.md` resets).
+A quick reality check on "95% savings": no middleware can shrink a short question or a final code patch by 95%. Where you actually hit 90–97% is on repo exploration, repeated file reads, build/test logs, and delegating grunt work (summarizing logs, writing commit messages, pulling JSON out of text) to a local Ollama model so zero cloud tokens are spent on it.
 
----
+Token counts in `telemetry.jsonl` use a rough `~4 chars/token` estimate. Always trust your provider's billing usage if you need exact numbers.
 
-## 4 Interchangeable Runtimes (Zero External Dependencies)
+## Pick your runtime
 
-Switch between **Python, Java 21, Go, and Rust** anytime — all 4 expose the **exact same 10 stdio JSON-RPC 2.0 MCP tools** and read/write the **exact same KB, cache, and telemetry files**!
-
-| Runtime | Source Dir | Build Artifact | External Deps | Build Command |
+| Runtime | Where the code lives | Artifact | Warm startup (M3 Pro) | Dependencies |
 | --- | --- | --- | --- | --- |
-| **Python 3.10+** | `src/token_shield/` | Editable pkg | None (stdlib) | `pip install -e .` |
-| **Java 21+** | `runtimes/java/` | `token-shield.jar` (~42 KB) | None (no Maven needed) | `./runtimes/java/build.sh` |
-| **Go 1.22+** | `runtimes/go/` | `bin/token-shield` (~9.6 MB static) | None (zero `require`) | `./runtimes/go/build.sh` |
-| **Rust 1.78+** | `runtimes/rust/` | `bin/token-shield` (~868 KB native) | None (zero crates) | `./runtimes/rust/build.sh` |
+| **Python 3.10+** | `src/token_shield/` | `pip install -e .` | ~61 ms | stdlib only |
+| **Java 21+** | `runtimes/java/` | `token-shield.jar` (42 KB) | ~28 ms | `javac` + `jar` (no Maven needed) |
+| **Go 1.22+** | `runtimes/go/` | `bin/token-shield` (9.6 MB) | ~4.8 ms | zero `require` lines |
+| **Rust 1.78+** | `runtimes/rust/` | `bin/token-shield` (868 KB) | ~2.5 ms | zero crates |
 
-> Full toolchain install guides (macOS / Linux / Windows), manual MCP JSON snippets, and Rust HTTPS transport note: **[RUNTIMES.md](RUNTIMES.md)** · Reusable agent skill: **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**.
+> Small caveat for Rust: Rust's `std` doesn't include TLS. Local Ollama and local OpenAI-compatible servers talk straight over `TcpStream`. If you point Rust's `local_worker` at an `https://` API (Anthropic, Gemini, OpenRouter), it shells out to the OS `curl` binary. Python, Java, and Go handle HTTPS in-process.
 
----
+Full install and build steps for macOS, Linux, and Windows are in **[RUNTIMES.md](RUNTIMES.md)**.
 
-## Quick Start
+## Quick start
 
 ```bash
 git clone https://github.com/bharaniravikanth/token-shield.git
 cd token-shield
 
-# 1. Install Python CLI (includes `init` & `install-global`) + run unit tests
+# Install the Python CLI (also provides `init` and `install-global`) and run tests
 pip install -e .
 python3 -m unittest discover -s tests -v
 
-# 2. Optional: build Java 21, Go, and/or Rust runtimes (0 external downloads!)
+# Build whichever extra runtime you prefer (no internet downloads needed)
 ./runtimes/java/build.sh
 ./runtimes/go/build.sh
 ./runtimes/rust/build.sh
 
-# 3. Wire ALL 4 hosts globally to ANY runtime (preview first; backs up existing files!)
-token-shield install-global --hosts all --runtime java --dry-run
-token-shield install-global --hosts all --runtime java     # or: python | go | rust
+# Preview wiring all 4 hosts globally (writes nothing yet)
+token-shield install-global --hosts all --runtime rust --dry-run
 
-# Or scaffold per-repo configs
-token-shield init /path/to/your-project --hosts all --runtime go
+# Apply it (existing JSON/Markdown files get *.token-shield.bak backups first)
+token-shield install-global --hosts all --runtime rust   # or python | java | go
 ```
 
----
+If you'd rather keep configs inside a single repo:
 
-## The 7-Lever Playbook (Works Across ALL 4 Hosts & ALL Models)
+```bash
+token-shield init /path/to/your-project --hosts all --runtime java
+```
 
-| # | Lever | What It Cuts | Works With |
-| ---: | --- | --- | --- |
-| **1** | **Ignore Gate** (`.claudeignore`, `.geminiignore`, `.copilotignore`, `.kiroignore`) | **100%** of binaries, renders, `target/`, `node_modules/`, media & `.env` | All 4 hosts |
-| **2** | **`repo_map()`** (Java/Spring annotations, Go, Rust, Python AST, JS/TS) | **Up to ~97.3%** on codebase discovery (`12,015 → 330` est. tokens on this repo) | All runtimes & models |
-| **3** | **`read_slice()`** (SHA-256 cached ranges) | **~94.3%** on repeat reads (`423 → 24` est. tokens, `UNCHANGED`) | All runtimes & models |
-| **4** | **`run_compact()`** (ANSI/progress/Spring noise/dupe filter + archived log) | **~94.3%** on repetitive logs (`706 → 40` est. tokens in our 203-line test) | All runtimes & models |
-| **5** | **`local_worker()`** (Ollama / OpenAI-compat / Anthropic / Gemini) | **100% of frontier cloud tokens** via Ollama (or Haiku 5.5 / Gemini Helium fallback) | **Any model** |
-| **6** | **Repo + Global Persistent KB (`kb.json` + `global_kb.json`)** | **Learn once, carry forward everywhere** across runtimes, repos & hosts (`[FRESH]`/`[STALE]` + `kb_export`) | All 4 runtimes & hosts |
-| **7** | **Tiny Rules + Idle-MCP Off + `HANDOFF.md` Reset** | Stops re-sending 100K+ stale history & unused MCP schemas every turn | All 4 hosts |
+## Supported hosts
 
----
-
-## 4-Host Matrix (`init` + `install-global`)
-
-| Host | Global Config | Per-Repo Config | Global MCP Key |
-| --- | --- | --- | --- |
-| **Claude Code** | `~/.claude/CLAUDE.md` + `~/.claude.json` | `CLAUDE.md`, `.claudeignore`, `.mcp.json` | `mcpServers.token-shield` |
-| **Gemini CLI / Antigravity** | `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, `~/.gemini/config/mcp_config.json`, `skills/token-shield/SKILL.md` | `GEMINI.md`, `.geminiignore`, `.agents/skills/token-shield/SKILL.md` | `mcpServers.token-shield` |
-| **GitHub Copilot (VS Code)** | `Code/User/mcp.json` (macOS/Linux/Win) | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.vscode/mcp.json` | `servers.token-shield` |
-| **AWS Kiro** | `~/.kiro/steering/token-shield.md`, `~/.kiro/settings/{mcp.json,kiroignore}`, `~/.kiro/hooks/token-shield.json` | `.kiro/steering/{core,java,ts,handoff}.md`, `.kiroignore`, `.kiro/settings/mcp.json` | `mcpServers.token-shield` |
-
----
-
-## Universal Model Routing (`local_worker`)
-
-Auto-fallback order: **`ollama` → `openai_compat` → `anthropic` → `gemini`**.
-
-| Backend | Default Model / Endpoint | Env Vars |
+| Host | Global files | Per-repo files |
 | --- | --- | --- |
-| **`ollama`** *(0 cloud tokens)* | `qwen2.5:7b` @ `http://127.0.0.1:11434` | `OLLAMA_HOST`, `TOKEN_SHIELD_OLLAMA_MODEL` |
-| **`openai_compat`** | LM Studio, llama.cpp, vLLM, OpenRouter, Groq, DeepSeek, OpenAI, Azure AI Foundry | `TOKEN_SHIELD_OPENAI_URL`, `TOKEN_SHIELD_OPENAI_MODEL`, `TOKEN_SHIELD_OPENAI_API_KEY` |
-| **`anthropic`** | `claude-haiku-5-5` @ `api.anthropic.com/v1/messages` | `ANTHROPIC_API_KEY`, `TOKEN_SHIELD_ANTHROPIC_MODEL` |
-| **`gemini`** | `gemini-helium` @ `generativelanguage.googleapis.com/v1/interactions` | `GEMINI_API_KEY`, `TOKEN_SHIELD_GEMINI_MODEL` |
+| **Claude Code** | `~/.claude.json`, `~/.claude/CLAUDE.md` | `.mcp.json`, `CLAUDE.md`, `.claudeignore`, `.claude/settings.hooks.example.json` |
+| **Gemini CLI / Antigravity** | `~/.gemini/settings.json`, `~/.gemini/GEMINI.md`, `~/.gemini/config/mcp_config.json`, `~/.gemini/config/skills/token-shield/SKILL.md` | `GEMINI.md`, `.geminiignore`, `.agents/rules/token-saver.md`, `.agents/skills/token-shield/SKILL.md` |
+| **GitHub Copilot (VS Code)** | `Code/User/mcp.json` *(OS path)* | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.copilotignore`, `.vscode/mcp.json` |
+| **AWS Kiro** | `~/.kiro/settings/mcp.json`, `~/.kiro/steering/token-shield.md`, `~/.kiro/settings/kiroignore`, `~/.kiro/hooks/token-shield.json` | `.kiro/steering/{core,java,ts,handoff}.md`, `.kiroignore`, `.kiro/settings/mcp.json`, `.kiro/hooks/token-shield.json` |
 
-> **Note:** GitHub Models (`models.github.ai`) was retired July 30, 2026 — Copilot connects directly via MCP and routes `local_worker` to `ollama`, Azure AI Foundry (`openai_compat`), `anthropic`, or `gemini`.
+## Model routing (`local_worker`)
 
----
+When you pass `--backend auto`, it tries backends in this order:
 
-## Commands & MCP Tools (10 Tools — Identical Across All 4 Runtimes)
+1. **`ollama`** (`http://127.0.0.1:11434`, default `qwen2.5:7b`) — runs locally, zero cloud tokens.
+2. **`openai_compat`** (`TOKEN_SHIELD_OPENAI_URL` + `TOKEN_SHIELD_OPENAI_MODEL`) — works with LM Studio, llama.cpp, vLLM, OpenRouter, Groq, DeepSeek, OpenAI, or Azure AI Foundry.
+3. **`anthropic`** (`ANTHROPIC_API_KEY`, default `claude-haiku-5-5`).
+4. **`gemini`** (`GEMINI_API_KEY`, default `gemini-helium`).
 
-| CLI Command | MCP Tool | Purpose |
+*Note for GitHub Copilot users:* GitHub retired the `models.github.ai` inference endpoint on July 30, 2026. Copilot uses this repo as an MCP server, and `local_worker` points at Ollama, Azure AI Foundry (`openai_compat`), Anthropic, or Gemini.
+
+## The 10 tools
+
+| CLI | MCP tool | What it does |
 | --- | --- | --- |
-| `token-shield install-global --hosts all --runtime <rt>` | — | Non-destructively wire all 4 hosts globally (with `.bak` backups) |
-| `token-shield init [dir] --hosts all --runtime <rt>` | — | Scaffold per-repo rules, ignores, hooks & MCP configs |
-| `token-shield kb bootstrap [--scope repo\|global]` | — | Seed KB once from `repo_map` + optional local worker *(Python)* |
-| `token-shield kb brief [--scope both]` | `kb_brief` | Load compact session-start card (repo + global, `[FRESH]`/`[STALE]`) |
-| `token-shield kb save <k> "<sum>" [--scope repo\|global]` | `kb_save` | Persist verified fact, gotcha, arch note or command |
-| `token-shield kb recall [query] [--scope both]` | `kb_recall` | Retrieve matching entries & track carry-forward tokens saved |
-| `token-shield kb export [--scope both]` | `kb_export` | Export Markdown Knowledge Card for any web / non-MCP model |
-| `token-shield kb delete <k> [--scope repo\|global\|both]` | `kb_delete` | Remove obsolete knowledge entries |
-| `token-shield run -- <cmd>` | `run_compact` | Archive raw log; return exit code + errors + tail |
-| `token-shield map [dir]` | `repo_map` | Index Python/Java/Spring/Kotlin/Go/Rust/JS/TS/C symbols only |
-| `token-shield slice <file> [s] [e]` | `read_slice` | Bounded line read with SHA-256 unchanged cache |
-| `token-shield local "<task>" --file <p>` | `local_worker` | Offload grunt work to Ollama / OpenAI-compat / Anthropic / Gemini |
-| `token-shield stats [--json]` | `get_stats` | Track estimated tokens saved across all hosts & runtimes |
-| `token-shield handoff` | — | Generate ≤40-line `HANDOFF.md` checkpoint *(Python)* |
-| `token-shield mcp` | — | Start stdio JSON-RPC 2.0 MCP server |
+| `token-shield kb brief [--scope both]` | `kb_brief` | Loads a short card of repo + global notes with `[FRESH]` / `[STALE]` tags |
+| `token-shield kb save <key> "<note>"` | `kb_save` | Saves a note with optional `--files` SHA-256 hashes and `--scope repo\|global` |
+| `token-shield kb recall [query]` | `kb_recall` | Searches saved notes by text, topic, or kind |
+| `token-shield kb export [--scope both]` | `kb_export` | Prints a Markdown card you can paste into any non-MCP chat |
+| `token-shield kb delete <key>` | `kb_delete` | Removes an old note |
+| `token-shield run -- <cmd>` | `run_compact` | Saves full stdout/stderr to disk; returns exit code, errors, and tail |
+| `token-shield map [dir]` | `repo_map` | Lists files, line counts, and top symbols (Python, Java/Spring, Kotlin, Go, Rust, JS/TS, C/C++) |
+| `token-shield slice <file> [start] [end]` | `read_slice` | Reads a line range; returns `UNCHANGED` if that exact slice is already cached |
+| `token-shield local "<task>" --file <p>` | `local_worker` | Hands log summaries, commit drafts, or JSON extraction to a cheaper/local model |
+| `token-shield stats [--json]` | `get_stats` | Prints rough token savings grouped by tool and host |
 
-Docs: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**
+Extra Python-only helpers: `token-shield init`, `token-shield install-global`, `token-shield kb bootstrap`, and `token-shield handoff`.
 
----
+## Privacy & license
 
-## Security & Privacy
+- Telemetry, cached hashes, raw logs, and `global_kb.json` stay on your machine inside `~/.token-shield/`.
+- `.env*` files are gitignored. No cloud API is contacted unless you explicitly set a key and hit a fallback route.
+- MIT licensed — see [LICENSE](LICENSE).
 
-- **Zero external telemetry:** `~/.token-shield/telemetry.jsonl`, `global_kb.json`, and raw logs stay strictly local.
-- **No secrets committed:** `.env*` is ignored; cloud APIs are only called when you explicitly configure a key and use fallback routing.
-- **Heuristic token counts:** Estimates `~4 chars/token` across any tokenizer — verify exact billing from your provider's `usage` metadata.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+More detail: **[HOW_TO_USE.md](HOW_TO_USE.md)** · **[RUNTIMES.md](RUNTIMES.md)** · **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**
