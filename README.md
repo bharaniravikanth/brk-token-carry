@@ -1,8 +1,8 @@
 # brk-token-carry
 
-Every AI coding assistant has the same annoying habit: you open a fresh session and it immediately burns thousands of tokens re-reading files it already saw yesterday, dumping 500-line Maven or `cargo test` logs into the prompt, and forgetting every note you spent an hour teaching it.
+Every AI coding tool runs into the same annoying problem. You start a fresh chat, and before you even ask your real question, it burns through thousands of tokens re-reading files it saw yesterday, swallowing 500-line Maven or `cargo test` logs, and forgetting every single note you spent an hour explaining to it.
 
-I built `brk-token-carry` as a tiny local tool that sits between your AI editor and your repo. It works across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro**. There are no pip packages to install, no Maven downloads, no npm modules, no Rust crates, no Go dependencies, and no Ruby gems. You can run it in **Python, Java 21, Go, Rust, Node.js, or Ruby** — and all six share the exact same files on disk.
+I built `brk-token-carry` to sit quietly between your editor and your repo. It works across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro** — and you can even export a short card for web chats that don't support MCP at all. There are no pip installs, no Maven dependencies, no npm packages, no crates, no Go modules, and no Ruby gems. Pick **Python, Java 21, Go, Rust, Node.js, or Ruby** — all six talk to the exact same files and SQLite databases on disk.
 
 <p align="center">
   <img src="assets/brk-token-carry-architecture.svg" alt="brk-token-carry Architecture Diagram" width="100%" />
@@ -14,50 +14,59 @@ I built `brk-token-carry` as a tiny local tool that sits between your AI editor 
 
 1. [What already exists (and why I built this anyway)](#1-what-already-exists-and-why-i-built-this-anyway)
 2. [How it works under the hood](#2-how-it-works-under-the-hood)
-3. [Files it reads and writes on disk](#3-files-it-reads-and-writes-on-disk)
-4. [Measured numbers from my machine](#4-measured-numbers-from-my-machine)
-5. [Low-level guide for each runtime](#5-low-level-guide-for-each-runtime)
+3. [Flow and sequence diagrams (core + every host)](#3-flow-and-sequence-diagrams-core--every-host)
+   - [Core end-to-end flow](#core-end-to-end-flow)
+   - [Core session and auto-persist sequence](#core-session-and-auto-persist-sequence)
+   - [Claude Code](#claude-code)
+   - [Gemini CLI and Antigravity](#gemini-cli-and-antigravity)
+   - [GitHub Copilot in VS Code](#github-copilot-in-vs-code)
+   - [AWS Kiro](#aws-kiro)
+   - [Web and non-MCP chats](#web-and-non-mcp-chats)
+4. [Files it reads and writes on disk](#4-files-it-reads-and-writes-on-disk)
+5. [Measured numbers from my laptop](#5-measured-numbers-from-my-laptop)
+6. [Low-level guide for each runtime](#6-low-level-guide-for-each-runtime)
    - [Python 3.10+](#python-310)
    - [Java 21+](#java-21)
    - [Go 1.22+](#go-122)
    - [Rust 1.78+](#rust-178)
    - [Node.js 18+](#nodejs-18)
    - [Ruby 2.6+](#ruby-26)
-6. [How `repo_map` parses 24+ file types (and its limits)](#6-how-repo_map-parses-24-file-types-and-its-limits)
-7. [Setting up Claude Code, Gemini, Copilot, and Kiro](#7-setting-up-claude-code-gemini-copilot-and-kiro)
-8. [Using the skill in a real coding session](#8-using-the-skill-in-a-real-coding-session)
-9. [Using the Comfy-style Token Board UI](#9-using-the-comfy-style-token-board-ui)
-10. [How `local_worker` talks to each model API](#10-how-local_worker-talks-to-each-model-api)
-11. [Full tool & CLI reference](#11-full-tool--cli-reference)
-12. [Environment variables](#12-environment-variables)
-13. [Common gotchas & privacy](#13-common-gotchas--privacy)
+7. [How `repo_map` parses 24+ file types (and where it falls short)](#7-how-repo_map-parses-24-file-types-and-where-it-falls-short)
+8. [Setting up Claude Code, Gemini, Copilot, and Kiro](#8-setting-up-claude-code-gemini-copilot-and-kiro)
+9. [Using the skill during a normal coding session](#9-using-the-skill-during-a-normal-coding-session)
+10. [The Comfy-style Token Board UI](#10-the-comfy-style-token-board-ui)
+11. [How `local_worker` talks to each model API](#11-how-local_worker-talks-to-each-model-api)
+12. [Full tool and CLI reference](#12-full-tool-and-cli-reference)
+13. [Environment variables](#13-environment-variables)
+14. [Common gotchas and privacy](#14-common-gotchas-and-privacy)
 
 ---
 
 ## 1. What already exists (and why I built this anyway)
 
-If you search GitHub, you'll find solid tools that each solve one piece of token waste:
+If you poke around GitHub, there are already good tools that handle individual slices of token waste:
 
-- **RTK** filters noisy shell output in Rust.
-- **context-mode** stores big tool output in SQLite so the model queries slices.
+- **RTK** trims noisy shell output in Rust.
+- **context-mode** parks large tool output in SQLite so the model queries small pieces.
 - **token-savior / ripwire** index code with AST/Tree-sitter instead of reading whole files.
-- **mcp-compressor** shrinks bloated MCP tool schemas.
-- **khalilmaaouni/token-shield** *(same name, different tool)* reads Claude Code logs to report API-equivalent spend.
+- **mcp-compressor** shrinks bulky MCP tool schemas.
+- **khalilmaaouni/token-shield** *(a separate project with a similar old name)* parses Claude Code logs to estimate API-equivalent spend.
 
-I didn't want five separate tools or a Python dependency in a Java-only project. I wanted one small local contract where:
+I didn't want to glue five different tools together or force a Python install inside a Java-only service. I wanted one small local setup where:
 
-- a note saved from the **Rust** binary in Copilot shows up as `[FRESH]` in **Java** inside Kiro,
-- editing `OrderController.java` flags just that one note as `[STALE: OrderController.java]` in **Python** inside Antigravity,
-- any web chat without MCP can still reuse those notes via `kb_export`,
-- and noisy grunt work (log summaries, commit drafts, JSON extraction) can go to local Ollama before touching a paid API.
+- a note saved from the **Rust** binary in Copilot shows up right away as `[FRESH]` in **Java** inside Kiro,
+- editing `OrderController.java` marks just that one note as `[STALE: OrderController.java]` in **Python** inside Antigravity,
+- saving happens quietly in the background without nagging you for permission every time,
+- browser chats with no MCP support can still paste the exact same notes via `kb_export`,
+- and boring grunt work (log summaries, commit drafts, JSON extraction) goes to local Ollama first before touching a paid API.
 
 ---
 
 ## 2. How it works under the hood
 
-AI models don't know or care what language an MCP server is written in. Your editor spawns a child process (`python3`, `java`, `go` binary, `rust` binary, `node`, or `ruby`) and sends newline-delimited **JSON-RPC 2.0** messages over `stdin` / `stdout`.
+AI models don't care what language an MCP server is written in. Your editor starts a child process (`python3`, `java`, the `go` or `rust` binary, `node`, or `ruby`) and chats with it using line-delimited **JSON-RPC 2.0** over `stdin` and `stdout`.
 
-Here is the actual wire sequence when an editor connects:
+Here is the real wire traffic when an editor connects:
 
 ```json
 // 1. Editor -> Server (stdin)
@@ -65,7 +74,7 @@ Here is the actual wire sequence when an editor connects:
 // Server -> Editor (stdout)
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"brk-token-carry","version":"1.3.0","runtime":"rust"}}}
 
-// 2. Editor -> Server (notification — no response expected)
+// 2. Editor -> Server (notification — no reply expected)
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 
 // 3. Editor -> Server
@@ -75,46 +84,404 @@ Here is the actual wire sequence when an editor connects:
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_slice","arguments":{"path":"src/app.py","start_line":1,"end_line":40}}}
 ```
 
-Because nothing is sent over a network port between your editor and the server (only pipes), cold start stays in the single- to double-digit milliseconds, and the process stays alive for the rest of your chat.
+Nothing goes over a network port between your editor and the MCP server — it's just local stdio pipes. Startup stays in the single- to double-digit milliseconds, and the process hangs around for the rest of your chat.
 
-### What each core mechanism actually does
+### What each moving part actually does
 
-- **Ignore gate** (`.claudeignore`, `.geminiignore`, `.copilotignore`, `.kiroignore`): Stops editors from reading `.env*`, `node_modules/`, `target/`, `build/`, `renders/`, `.mp4`, `.glb`, `.blend`, `.wav`, and `.brk-token-carry/`.
-- **Slice cache (`read_slice`)**: Reads only lines `start_line..end_line` (1-indexed, inclusive), prefixes each line with its line number (`42: return ok`), computes the first **12 hex chars of SHA-256** of that formatted slice, and checks `~/.brk-token-carry/slice_cache.json` under key `<abs_path>:<start>-<end>`. If the hash matches (and `force` is false), it returns one short line:
+- **Ignore files** (`.claudeignore`, `.geminiignore`, `.copilotignore`, `.kiroignore`): Keep editors from reading `.env*`, `node_modules/`, `target/`, `build/`, `renders/`, `.mp4`, `.glb`, `.blend`, `.wav`, and `.brk-token-carry/`.
+- **Slice cache (`read_slice`)**: Reads only lines `start_line..end_line` (1-indexed, inclusive), prefixes each line with its number (`42: return ok`), takes the first **12 hex chars of SHA-256** of that formatted block, and looks up `<abs_path>:<start>-<end>` in `~/.brk-token-carry/slice_cache.json`. If nothing changed (and `force` is false), you get one tiny line back:
   `UNCHANGED (cached sha256=a1b2c3d4e5f6) app.py:1-40 — reuse earlier context or pass force=true.`
-- **Knowledge staleness (`kb_save` / `kb_brief` / `kb_recall`)**: When you save a note with `source_files`, the tool records each file's current 12-char SHA-256 hash in `file_hashes`. Next time any runtime runs `kb_brief` or `kb_recall`, it re-hashes only those referenced files. Unchanged → `[FRESH]`. Changed or deleted → `[STALE: path/to/file]`. You only re-read what actually moved.
+- **File staleness (`kb_save` / `kb_brief` / `kb_recall`)**: When you save a note with `source_files`, it stores each file's 12-char SHA-256 hash. Next time any runtime runs `kb_brief` or `kb_recall`, it re-hashes just those files. Unchanged shows `[FRESH]`. Edited or deleted shows `[STALE: path/to/file]`. You only re-read the files that actually moved.
+- **Auto-persist (`query_log`, schema v4)**: Once the skill is installed, saving never asks for permission. `kb_save` writes directly to SQLite, and every tool query and result is quietly saved to the `query_log` table with API keys and bearer tokens scrubbed to `[REDACTED]` (and long strings trimmed to 2,000 / 4,000 chars). Set `BRK_TOKEN_CARRY_AUTO_PERSIST=0` if you want logging off.
+- **Per-session read check (`CONFIRM_REQUIRED`)**: Writing is automatic, but loading old saved knowledge in a **brand-new session** still checks with you once. Answer **Yes** (`kb_confirm(keep=true)`) to load it, or **No** (`kb_confirm(keep=false, scope="repo")`) to wipe both `entries` and `query_log` and run `VACUUM`.
 - **Log compactor (`run_compact`)**:
-  1. Runs the command (without a shell when passed as multiple CLI arguments so quotes aren't stripped; uses `/bin/sh -c` or `cmd.exe /c` when passed a single string from MCP).
-  2. Writes the complete raw stdout + stderr to `~/.brk-token-carry/logs/cmd_<timestamp>.log` so nothing is ever lost.
-  3. Strips ANSI color escape codes (`\x1b[...m`), drops progress lines (`frame=`, `Downloading`, `Progress`, `Extracting`, `12%`) and noisy JVM/Spring reflection frames (`at java.base/`, `at jdk.internal.`, `at org.springframework.aop.`, `at org.apache.catalina.`).
-  4. Collapses identical consecutive lines into `... (repeated N more time(s))`.
-  5. Collects up to `max_errors` unique lines matching error/warning patterns (`error`, `exception`, `failed`, `fatal`, `panic`, `caused by:`, `traceback`, `warning`, `[ERROR]`, `not found`, etc.).
-  6. Returns only `[exit=<code> | raw_log=<path>]`, the unique error lines, and the last `tail_lines` lines (hard-capped at 3,200 chars).
-- **Session bucketing (`telemetry.py`)**: Every tool call appends one JSON line to `telemetry.jsonl`. When `BRK_TOKEN_CARRY_SESSION` is set, calls group under that exact ID. Otherwise Python/Node/Ruby default to `<host>-<YYYYMMDD>`. For older events (or Java/Go/Rust events without `session_id`), the UI groups consecutive events from the same host within a **30-minute inactivity gap** into one session.
+  1. Runs the command (no shell when passed as separate CLI args so quotes stay intact; `/bin/sh -c` or `cmd.exe /c` when passed as a single string from MCP).
+  2. Saves the full raw stdout + stderr to `~/.brk-token-carry/logs/cmd_<timestamp>.log` so nothing is thrown away.
+  3. Strips ANSI color codes, progress bars (`frame=`, `Downloading`, `Progress`, `Extracting`, `12%`), and noisy JVM/Spring reflection frames (`at java.base/`, `at jdk.internal.`, `at org.springframework.aop.`, `at org.apache.catalina.`).
+  4. Collapses repeated identical lines into `... (repeated N more time(s))`.
+  5. Collects up to `max_errors` unique lines matching error/warning keywords (`error`, `exception`, `failed`, `fatal`, `panic`, `caused by:`, `traceback`, `warning`, `[ERROR]`, `not found`, and similar).
+  6. Returns only `[exit=<code> | raw_log=<path>]`, the unique errors, and the last `tail_lines` lines (capped at 3,200 chars).
+- **Session grouping (`telemetry.py`)**: Every tool call appends one line to `telemetry.jsonl`. If `BRK_TOKEN_CARRY_SESSION` is set, calls group under that exact ID. Otherwise Python, Node.js, and Ruby default to `<host>-<YYYYMMDD>`. For older events or Java/Go/Rust events without `session_id`, the UI groups consecutive events from the same host within a **30-minute gap**.
 - **Token budget math**:
-  - `Tokens Burnt` = sum of `sent_est_tokens` (what actually entered the model context).
+  - `Tokens Burnt` = sum of `sent_est_tokens` (what actually entered the chat context).
   - `Tokens Saved` = sum of `max(0, raw_est_tokens - sent_est_tokens)`.
   - `Tokens Available` = `max(0, budget - Tokens Burnt)`.
-  - All estimates use a simple **`ceil(chars / 4)`** heuristic (`(len + 3) // 4`) so counts stay comparable across Claude, Gemini, GPT, and local tokenizers. Always trust your provider's API `usage` block for billing.
+  - Estimates use a plain **`ceil(chars / 4)`** rule (`(len + 3) // 4`) so numbers stay comparable across Claude, Gemini, GPT, and local models. Always check your provider's API `usage` field for actual billing.
 
 ---
 
-## 3. Files it reads and writes on disk
+## 3. Flow and sequence diagrams (core + every host)
 
-Everything lives locally in two folders: `<your-repo>/.brk-token-carry/` (project-scoped) and `~/.brk-token-carry/` (overridable with `BRK_TOKEN_CARRY_HOME`).
+GitHub renders all of the Mermaid diagrams below natively. Start with the two core diagrams, then jump to whichever editor or CLI you actually use.
+
+### Core end-to-end flow
+
+```mermaid
+flowchart LR
+    U["You (prompt in editor or CLI)"] --> H["AI Host (Claude Code, Gemini/Antigravity, Copilot, Kiro)"]
+    H --> IG["Ignore Files (.claudeignore / .geminiignore / .copilotignore / .kiroignore)"]
+    IG -->|"blocks binaries, .env*, build/, target/, node_modules/"| MCP["MCP Server (stdio JSON-RPC 2.0)"]
+    MCP --> RT["Runtime (Python, Java 21, Go, Rust, Node.js, or Ruby)"]
+
+    RT --> RM["repo_map (symbols + line nums)"]
+    RT --> RS["read_slice (SHA-256 slice cache)"]
+    RT --> RC["run_compact (errors + tail)"]
+    RT --> KB["SQLite KB (kb.db + global_kb.db, schema v4)"]
+    RT --> LW["local_worker (Ollama -> OpenAI-compat -> Anthropic -> Gemini)"]
+
+    KB --> EN["entries + entries_fts (BM25)"]
+    KB --> SC["session_confirmations (keep or clean)"]
+    KB --> QL["query_log (auto-persisted, secrets redacted)"]
+
+    RT --> ST["Shared Local State (~/.brk-token-carry/)"]
+    ST --> SL["slice_cache.json"]
+    ST --> LG["logs/cmd_*.log"]
+    ST --> TL["telemetry.jsonl"]
+    TL --> UI["Comfy Token Board UI (brk-token-carry ui)"]
+```
+
+### Core session and auto-persist sequence
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant Host as "AI Host"
+    participant MCP as "brk-token-carry MCP"
+    participant DB as "SQLite (kb.db + global_kb.db)"
+    participant Worker as "local_worker"
+
+    Host->>MCP: initialize (JSON-RPC 2.0 over stdio)
+    MCP-->>Host: tools/list (11 core tools, or 12 with session_metrics)
+
+    Host->>MCP: kb_brief(scope="both")
+    MCP->>DB: check entries and session_confirmations
+    alt Saved notes exist and session is new
+        DB-->>MCP: unconfirmed rows found
+        MCP-->>Host: CONFIRM_REQUIRED (repo + global counts, fresh/stale)
+        Host->>User: "Continue with saved SQLite knowledge?"
+        alt User says Yes
+            User-->>Host: Yes
+            Host->>MCP: kb_confirm(keep=true)
+            MCP->>DB: save decision="keep" and re-hash source_files
+            MCP-->>Host: FRESH and STALE brief card
+        else User says No
+            User-->>Host: No (clean repo DB)
+            Host->>MCP: kb_confirm(keep=false, scope="repo")
+            MCP->>DB: DELETE entries + query_log, run VACUUM (global kept)
+            MCP-->>Host: CLEANED (db wiped)
+        end
+    end
+
+    Host->>MCP: repo_map / read_slice / run_compact
+    MCP-->>Host: compact output (or UNCHANGED cache hit)
+    Note over MCP,DB: Automatic — no save permission prompt. Secrets scrubbed to [REDACTED].
+    MCP->>DB: INSERT query_log row (skipped if AUTO_PERSIST=0)
+
+    opt Grunt work offloaded
+        Host->>MCP: local_worker(task, file_path)
+        MCP->>Worker: try Ollama -> OpenAI-compat -> Anthropic -> Gemini
+        Worker-->>MCP: short factual answer
+        MCP-->>Host: [route=...] + answer
+        MCP->>DB: INSERT query_log row
+    end
+
+    Host->>MCP: kb_save(key, summary, source_files)
+    Note over MCP,DB: Writes immediately — never asks permission before saving.
+    MCP->>DB: upsert entries + file_hashes + query_log
+    MCP-->>Host: SAVED [repo or global]
+```
+
+---
+
+### Claude Code
+
+Claude Code reads `CLAUDE.md` (repo) and `~/.claude/CLAUDE.md` (managed block), respects `.claudeignore`, and spawns `brk-token-carry` from `.mcp.json` or `~/.claude.json` under `"mcpServers"`.
+
+**Flow**
+
+```mermaid
+flowchart TD
+    A["Claude Code starts"] --> B["Loads ~/.claude/CLAUDE.md managed block + repo CLAUDE.md"]
+    A --> C["Applies .claudeignore (skips .env*, build/, node_modules/)"]
+    A --> D["Reads ~/.claude.json or .mcp.json (key: mcpServers)"]
+    D --> E["Spawns stdio runtime (e.g. Go, Rust, Python, Java, Node, Ruby)"]
+    E --> F["Tool calls (kb_brief, repo_map, read_slice, run_compact, kb_save)"]
+    F --> G["SQLite schema v4 (kb.db + global_kb.db + query_log)"]
+    F --> H["Optional PostToolUse Bash hook prints run_compact tip"]
+    F --> I["telemetry.jsonl tagged host=claude"]
+```
+
+**Sequence**
+
+```mermaid
+sequenceDiagram
+    participant U as "User"
+    participant C as "Claude Code"
+    participant M as "brk-token-carry (host=claude)"
+    participant S as "SQLite (kb.db / global_kb.db)"
+
+    U->>C: Open repo and ask a task
+    C->>C: Load CLAUDE.md rules and .claudeignore
+    C->>M: initialize (from ~/.claude.json or .mcp.json)
+    M-->>C: ready (11 or 12 tools)
+    C->>M: kb_brief(scope="both")
+    M->>S: read entries + session_confirmations
+    alt Unconfirmed session
+        M-->>C: CONFIRM_REQUIRED
+        C->>U: Ask whether to reuse saved SQLite notes
+        U-->>C: Yes
+        C->>M: kb_confirm(keep=true)
+        M-->>C: FRESH / STALE summary card
+    end
+    C->>M: repo_map(".")
+    M-->>C: symbol list with line numbers
+    M->>S: auto-log query_log (redacted)
+    C->>M: read_slice("src/service.py", 1, 90)
+    M-->>C: bounded slice with sha256
+    M->>S: auto-log query_log (redacted)
+    C->>M: run_compact("pytest -q")
+    M-->>C: exit code + errors + tail (raw log archived)
+    M->>S: auto-log query_log (redacted)
+    Note over C: PostToolUse hook reminds about run_compact on raw Bash runs
+    C->>M: kb_save(key, summary, source_files)
+    M->>S: upsert entry + auto-log query_log (no prompt)
+    M-->>C: SAVED [repo]
+```
+
+---
+
+### Gemini CLI and Antigravity
+
+Both Gemini CLI (`~/.gemini/settings.json`) and Antigravity (`~/.gemini/config/mcp_config.json`) share the global rules in `~/.gemini/GEMINI.md` (loaded on every turn, kept short at ~10 lines so it doesn't waste prompt tokens). Antigravity also loads the detailed workflow skill at `~/.gemini/config/skills/brk-token-carry/SKILL.md` only when a task needs it.
+
+**Flow**
+
+```mermaid
+flowchart TD
+    A["Gemini CLI or Antigravity starts"] --> B["Loads ~/.gemini/GEMINI.md (always-on rule block)"]
+    A --> C["Applies .geminiignore"]
+    A --> D{"Which client?"}
+    D -->|"Gemini CLI"| E["Reads ~/.gemini/settings.json (mcpServers)"]
+    D -->|"Antigravity"| F["Reads ~/.gemini/config/mcp_config.json (mcpServers)"]
+    F --> G["Loads skills/brk-token-carry/SKILL.md on demand"]
+    E --> H["Spawns stdio runtime (host=gemini)"]
+    F --> H
+    H --> I["Shared SQLite v4 (kb.db + global_kb.db + query_log)"]
+    H --> J["telemetry.jsonl tagged host=gemini"]
+    H --> K["local_worker optional fallback (gemini-helium)"]
+```
+
+**Sequence**
+
+```mermaid
+sequenceDiagram
+    participant U as "User"
+    participant G as "Gemini CLI / Antigravity"
+    participant SK as "SKILL.md (on demand)"
+    participant M as "brk-token-carry (host=gemini)"
+    participant S as "SQLite (kb.db / global_kb.db)"
+
+    U->>G: Start conversation
+    G->>G: Read ~/.gemini/GEMINI.md rule block
+    opt Task matches brk-token-carry skill
+        G->>SK: Load ~/.gemini/config/skills/brk-token-carry/SKILL.md
+    end
+    G->>M: initialize (stdio JSON-RPC)
+    M-->>G: ready (11 or 12 tools)
+    G->>M: kb_brief(scope="both")
+    M->>S: check entries and session_confirmations
+    alt New session with saved notes
+        M-->>G: CONFIRM_REQUIRED
+        G->>U: Ask "Continue with saved knowledge?"
+        U-->>G: Yes (keep) or No (clean repo)
+        G->>M: kb_confirm(keep=true or false)
+        M->>S: mark keep OR delete entries + query_log + VACUUM
+        M-->>G: FRESH/STALE card or CLEANED
+    end
+    G->>M: repo_map / read_slice / run_compact
+    M-->>G: compact result
+    M->>S: auto-persist query_log (secrets redacted, no prompt)
+    G->>M: kb_save(key, summary, scope="repo or global")
+    M->>S: write directly to SQLite (no save prompt)
+    M-->>G: SAVED
+```
+
+---
+
+### GitHub Copilot in VS Code
+
+VS Code uses a slightly different MCP JSON format than the other editors: the top-level key is **`"servers"`** (not `"mcpServers"`) and each entry includes **`"type": "stdio"`**. For rules, `.github/copilot-instructions.md` always loads, while `.github/instructions/java.instructions.md` and `ts.instructions.md` only load when you open matching files (`applyTo` globs).
+
+**Flow**
+
+```mermaid
+flowchart TD
+    A["VS Code + GitHub Copilot"] --> B["Loads .github/copilot-instructions.md (always)"]
+    A --> C["Glob match on active file (applyTo)"]
+    C -->|"*.java"| D["java.instructions.md (Spring / SLF4J rules)"]
+    C -->|"*.ts / *.tsx"| E["ts.instructions.md (strict TS rules)"]
+    A --> F["Applies .copilotignore"]
+    A --> G["Reads User mcp.json or .vscode/mcp.json (key: servers, type: stdio)"]
+    G --> H["Spawns stdio runtime (host=copilot)"]
+    H --> I["Shared SQLite v4 (kb.db + global_kb.db + query_log)"]
+    H --> J["local_worker skips retired models.github.ai -> uses Ollama / Foundry / Anthropic / Gemini"]
+    H --> K["telemetry.jsonl tagged host=copilot"]
+```
+
+**Sequence**
+
+```mermaid
+sequenceDiagram
+    participant U as "User"
+    participant V as "VS Code Copilot Agent"
+    participant M as "brk-token-carry (host=copilot)"
+    participant S as "SQLite (kb.db / global_kb.db)"
+
+    U->>V: Open OrderController.java and ask for a fix
+    V->>V: Load copilot-instructions.md + java.instructions.md only
+    V->>M: initialize (from servers entry, type=stdio)
+    M-->>V: ready
+    V->>M: kb_brief(scope="both")
+    M->>S: read repo + global notes (written earlier by any host)
+    alt New session
+        M-->>V: CONFIRM_REQUIRED
+        V->>U: Ask whether to continue with saved knowledge
+        U-->>V: Yes
+        V->>M: kb_confirm(keep=true)
+        M-->>V: [FRESH] / [STALE: OrderController.java]
+    end
+    V->>M: repo_map("src/main/java")
+    M-->>V: Spring annotations (@RestController, @GetMapping) + methods
+    M->>S: auto-log query_log (redacted)
+    V->>M: read_slice("src/main/java/OrderController.java", 1, 80)
+    M-->>V: line slice + sha256 (or UNCHANGED on repeat)
+    M->>S: auto-log query_log (redacted)
+    V->>M: run_compact("mvn test -Dtest=OrderServiceTest")
+    M-->>V: exit code + errors + tail (Spring noise stripped)
+    M->>S: auto-log query_log (redacted)
+    V->>M: kb_save("orders-api", "GET /orders returns JSON list", scope="repo")
+    M->>S: save entry + file hash + query_log (no prompt)
+    M-->>V: SAVED [repo]
+```
+
+---
+
+### AWS Kiro
+
+Kiro shines for low-friction workflows because its MCP config supports **`autoApprove`** and lifecycle **hooks**. Steering files also split cleanly into always-on (`core.md`), file-matched (`java.md`, `ts.md`), and manual (`#handoff`). And when a session stops, `.kiro/hooks/brk-token-carry.json` runs `stats` automatically.
+
+**Flow**
+
+```mermaid
+flowchart TD
+    A["AWS Kiro starts"] --> B["Steering: core.md / brk-token-carry.md (always)"]
+    A --> C["Steering: java.md / ts.md (fileMatch)"]
+    A --> D["Steering: handoff.md (manual #handoff)"]
+    A --> E["Applies .kiroignore / ~/.kiro/settings/kiroignore"]
+    A --> F["Reads ~/.kiro/settings/mcp.json (disabled: false, autoApprove list)"]
+    F --> G["Spawns stdio runtime (host=kiro)"]
+    G --> H["Auto-approved tools (kb_brief, kb_confirm, kb_save, kb_recall, kb_export, repo_map, read_slice, session_metrics, get_stats)"]
+    H --> I["Shared SQLite v4 (kb.db + global_kb.db + query_log)"]
+    A --> J["Session Stop hook (.kiro/hooks/brk-token-carry.json)"]
+    J --> K["Runs brk-token-carry stats"]
+```
+
+**Sequence**
+
+```mermaid
+sequenceDiagram
+    participant U as "User"
+    participant K as "AWS Kiro"
+    participant M as "brk-token-carry (host=kiro)"
+    participant S as "SQLite (kb.db / global_kb.db)"
+    participant HK as "Kiro Stop Hook"
+
+    U->>K: Start coding session
+    K->>K: Load always-on steering + matching fileMatch rules
+    K->>M: initialize (from ~/.kiro/settings/mcp.json)
+    M-->>K: ready
+    K->>M: kb_brief(scope="both") [autoApprove — no popup]
+    M->>S: check entries and session_confirmations
+    alt New session with saved notes
+        M-->>K: CONFIRM_REQUIRED
+        K->>U: Ask "Continue with saved knowledge?"
+        U-->>K: Yes
+        K->>M: kb_confirm(keep=true) [autoApprove]
+        M-->>K: FRESH / STALE summary card
+    end
+    K->>M: repo_map / read_slice [autoApprove]
+    M-->>K: compact map or cached slice
+    M->>S: auto-log query_log (redacted)
+    K->>M: kb_save(key, summary) [autoApprove — no popup]
+    M->>S: upsert entry + query_log immediately
+    M-->>K: SAVED
+    opt Long chat needs reset
+        U->>K: Invoke #handoff steering
+        K-->>U: <= 40-line HANDOFF.md
+    end
+    K->>HK: Session Stop trigger
+    HK->>M: run brk-token-carry stats
+    M-->>HK: cumulative tokens saved summary
+```
+
+---
+
+### Web and non-MCP chats
+
+If you open ChatGPT, Claude.ai, or Gemini in a browser (where local MCP stdio pipes aren't available), you don't have to re-explain your repo from scratch. Export a short Markdown card once and paste it in.
+
+**Flow**
+
+```mermaid
+flowchart LR
+    DB["SQLite (kb.db + global_kb.db)"] --> EX["brk-token-carry kb export --scope both"]
+    EX --> MD["Short Markdown Knowledge Card"]
+    MD --> W["Browser Chat (ChatGPT, Claude.ai, Gemini Web)"]
+    W --> N["New fact discovered during chat"]
+    N --> SV["brk-token-carry kb save (writes SQLite + query_log)"]
+    SV --> DB
+```
+
+**Sequence**
+
+```mermaid
+sequenceDiagram
+    participant U as "User"
+    participant CLI as "brk-token-carry CLI"
+    participant S as "SQLite (kb.db / global_kb.db)"
+    participant W as "Web Chat (no MCP)"
+
+    U->>CLI: brk-token-carry kb export --scope both
+    CLI->>S: read repo + global entries and re-hash files
+    CLI->>S: auto-log kb_export in query_log
+    CLI-->>U: Markdown Knowledge Card (<= 2,400 chars)
+    U->>W: Paste Knowledge Card once + ask question
+    W-->>U: Answer with repo context already loaded
+    opt Chat uncovered a new gotcha
+        U->>CLI: brk-token-carry kb save new-gotcha "..." --scope repo
+        CLI->>S: save entry + query_log (no permission prompt)
+        CLI-->>U: SAVED [repo]
+    end
+```
+
+---
+
+## 4. Files it reads and writes on disk
+
+Everything stays local in two folders: `<your-repo>/.brk-token-carry/` (repo-scoped) and `~/.brk-token-carry/` (overridable via `BRK_TOKEN_CARRY_HOME`).
 
 ### `<repo>/.brk-token-carry/kb.db` (and `~/.brk-token-carry/global_kb.db`)
 
-Knowledge sits inside **SQLite (`kb.db` + `global_kb.db`, WAL mode + FTS5 search)**. I picked SQLite because Python (`sqlite3`), Node.js (`node:sqlite`), and the system `sqlite3` CLI all read the exact same `.db` file without extra drivers, and keyword BM25 search doesn't tie your notes to one model's embedding format. Any older `kb.json` / `global_kb.json` imports automatically once.
+Notes live in **SQLite (`kb.db` + `global_kb.db`, WAL mode + FTS5 search)**. Python (`sqlite3`), Node.js (`node:sqlite`), and the system `sqlite3` CLI all read the exact same `.db` file without extra drivers, and BM25 keyword search works with any model — no embeddings tied to one vendor. Any older `kb.json` or `global_kb.json` migrates once automatically.
 
 Tables inside each `.db` file:
 - `meta` — `schema_version` (`4`), `total_origin_tokens_invested`, `total_carry_forward_tokens_saved`, `migrated_from_json`.
 - `entries` — `id`, `key`, `scope`, `topic`, `kind`, `summary`, `source_files_json`, `file_hashes_json`, `created_by_host`, `updated_by_host`, `updated_at`, `hits`, `tokens_burnt_origin`, `tokens_saved_total`.
 - `entries_fts` — FTS5 virtual table kept in sync via insert/update/delete triggers for BM25 ranking in `kb_recall`.
 - `session_confirmations` — stores each `session_id`'s answer (`keep` or `clean`) to **"Continue with saved knowledge?"**.
-- `query_log` — automatically records every tool query and result (secrets redacted, truncated to 2,000 / 4,000 chars) whenever `brk-token-carry` is active — no save permission prompt needed. Set `BRK_TOKEN_CARRY_AUTO_PERSIST=0` to turn it off.
+- `query_log` — automatically records every tool query and result (secrets redacted, truncated to 2,000 / 4,000 chars) while `brk-token-carry` is active. Set `BRK_TOKEN_CARRY_AUTO_PERSIST=0` to turn it off.
 
-Saving never asks for permission. Reading saved notes in a **new** session still triggers **`CONFIRM_REQUIRED`** so you stay in control: choose **Yes** (`kb_confirm(keep=true)`) to load them, or **No** (`kb_confirm(keep=false, scope="repo")`) to wipe both `entries` and `query_log` and run `VACUUM` (pass `scope="both"` to wipe global notes too). In the Comfy Token Board UI, the same confirmation appears as an in-page banner/modal.
+Saving never prompts you. Reading old notes in a **new** session still triggers **`CONFIRM_REQUIRED`** so you stay in charge: pick **Yes** (`kb_confirm(keep=true)`) to load them, or **No** (`kb_confirm(keep=false, scope="repo")`) to wipe both `entries` and `query_log` and run `VACUUM` (pass `scope="both"` to wipe global notes too). The Comfy Token Board UI shows the same prompt as an in-page bar.
 
 ### `~/.brk-token-carry/slice_cache.json`
 ```json
@@ -137,11 +504,11 @@ Saving never asks for permission. Reading saved notes in a **new** session still
 ```
 
 ### `~/.brk-token-carry/logs/cmd_*.log`
-Unfiltered combined stdout/stderr of every `run_compact` call, kept so you can inspect the full trace when a 20-line summary isn't enough.
+The full unfiltered stdout/stderr of every `run_compact` call, saved locally in case a 20-line summary isn't enough.
 
 ---
 
-## 4. Measured numbers from my machine
+## 5. Measured numbers from my laptop
 
 Tested on an Apple M3 Pro (18 GB RAM, macOS):
 
@@ -155,13 +522,13 @@ Tested on an Apple M3 Pro (18 GB RAM, macOS):
 | `read_slice` repeat (200-line file) | 423 | 24 | **94.3%** |
 | `run_compact` (203-line noisy log) | 706 | 40 | **94.3%** |
 
-A plain warning on "95% reduction": no middleware shrinks a one-line question or a final generated patch by 95%. You only see 90–97% savings on discovery, repeat reads, build logs, and grunt-work tasks delegated to a local model.
+An honest note about "95% reduction": nothing shrinks a one-line question or a final code patch by 95%. You see 90–97% cuts on discovery, repeated reads, noisy build logs, and grunt work handed off to a local model.
 
 ---
 
-## 5. Low-level guide for each runtime
+## 6. Low-level guide for each runtime
 
-All six runtimes implement the **same 11 core MCP tools** (including `kb_confirm`) and share the **same SQLite `.db` and JSONL files**. Three of them (Python, Node.js, Ruby) also expose `session_metrics`, and Python serves the live Comfy-style `brk-token-carry ui` dashboard (which reads sessions logged by *all six* runtimes).
+All six runtimes expose the **same 11 core MCP tools** (including `kb_confirm` and `query_log` auto-persist) and read/write the **same SQLite `.db` and JSONL files**. Python, Node.js, and Ruby also expose `session_metrics`, and Python serves the live `brk-token-carry ui` board (which shows sessions logged by *all six* runtimes).
 
 | Runtime | Warm startup | Full MCP session* | Tools | Artifact | HTTPS worker | External deps |
 | --- | ---: | ---: | ---: | --- | --- | --- |
@@ -172,16 +539,16 @@ All six runtimes implement the **same 11 core MCP tools** (including `kb_confirm
 | **Node.js 18+** | 62.0 ms | 93.2 ms | 12 (+ metrics) | single `.mjs` file | stdlib `node:https` | zero npm pkgs |
 | **Ruby 2.6+** | 66.8 ms | 105.3 ms | 12 (+ metrics) | single `.rb` file | stdlib `net/http` + TLS | zero gems |
 
-*\*Full MCP session = spawn process → `initialize` → `tools/list` → `repo_map` on 14-file polyglot fixture → 2× `read_slice` (verifying `UNCHANGED` cache hit) → exit.*
+*\*Full MCP session = spawn process → `initialize` → `tools/list` → `repo_map` on 14-file polyglot fixture → 2× `read_slice` (confirming `UNCHANGED` hit) → exit.*
 
-Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTIMES.md](RUNTIMES.md)**.
+OS-by-OS install commands for macOS, Linux, and Windows live in **[RUNTIMES.md](RUNTIMES.md)**.
 
 ---
 
 ### Python 3.10+
 
 - **Files:** `src/brk_token_carry/` — `cli.py`, `mcp_server.py`, `repo_map.py`, `slice_cache.py`, `compactor.py`, `knowledge_store.py`, `local_worker.py`, `telemetry.py`, `dashboard.py`, `adapters.py`.
-- **How it's built internally:** Uses Python's real `ast.parse()` for `.py` files (so nested methods inside classes come out grouped like `class Greeter (hello)`), regex tables for 23+ other extensions, `hashlib.sha256`, `subprocess.run`, `urllib.request`, and `http.server.ThreadingHTTPServer` for the Comfy UI.
+- **Under the hood:** Uses Python's real `ast.parse()` for `.py` files (methods inside classes come out grouped like `class Greeter (hello)`), regexes for 23+ other extensions, `sqlite3` (WAL + FTS5 + `query_log`), `hashlib.sha256`, `subprocess.run`, `urllib.request`, and `http.server.ThreadingHTTPServer` for the Token Board UI.
 - **Install & test:**
   ```bash
   pip install -e .
@@ -194,12 +561,13 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   brk-token-carry run --host claude -- pytest -q
   brk-token-carry kb save test-cmd "Run python3 -m unittest discover -s tests -v" --kind command --scope repo
   brk-token-carry kb brief --scope both
+  brk-token-carry kb log --scope repo --limit 25
   brk-token-carry kb export --scope both
   brk-token-carry local "Summarize the error in 2 bullets" --file app.log --backend ollama
   brk-token-carry ui --port 8765 --budget 200000
   brk-token-carry stats
   ```
-- **Python-only helpers:** `init`, `install-global`, `kb bootstrap`, `handoff`, and `ui`.
+- **Python-only commands:** `init`, `install-global`, `kb bootstrap`, `kb log`, `handoff`, and `ui`.
 - **MCP entry:**
   ```json
   { "command": "python3", "args": ["-m", "brk_token_carry.mcp_server"], "env": { "PYTHONPATH": "/ABS/PATH/TO/brk-token-carry/src", "BRK_TOKEN_CARRY_HOST": "claude" } }
@@ -210,13 +578,13 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 ### Java 21+
 
 - **Files:** `runtimes/java/src/brktokencarry/`
-  - `Json.java` — tiny zero-dependency RFC 8259 parser/pretty-printer (Java's stdlib doesn't ship JSON).
+  - `Json.java` — small zero-dep RFC 8259 parser/writer (since Java's stdlib doesn't include JSON).
   - `Core.java` — `repo_map` (with dedicated Spring annotation regexes like `@RestController`, `@GetMapping`, `@Service`), `read_slice` (`MessageDigest`), `run_compact` (`ProcessBuilder` + JDK/Spring reflection frame filter), `telemetry.jsonl`.
   - `KnowledgeStore.java` — SQLite schema v4 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm` + `query_log`) via system `sqlite3` CLI with hex-escaped SQL literals.
   - `LocalWorker.java` — built-in `java.net.http.HttpClient` with TLS.
   - `McpServer.java` — stdio JSON-RPC 2.0 loop.
   - `BrkTokenCarry.java` — CLI dispatcher.
-- **Build (no Maven or Gradle needed):**
+- **Build (no Maven or Gradle):**
   ```bash
   ./runtimes/java/build.sh
   # Outputs runtimes/java/build/brk-token-carry.jar (42 KB)
@@ -238,7 +606,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   java -jar "$JAVA_JAR" kb brief --scope both
   java -jar "$JAVA_JAR" stats
   ```
-- **Note on Homebrew OpenJDK on macOS:** `openjdk@21` is keg-only, so add `export PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH"` to `~/.zshrc` (or pass `/opt/homebrew/opt/openjdk@21/bin/java` directly in MCP JSON).
+- **macOS Homebrew tip:** `openjdk@21` is keg-only. Add `export PATH="/opt/homebrew/opt/openjdk@21/bin:$PATH"` to `~/.zshrc`, or point your MCP config directly at `/opt/homebrew/opt/openjdk@21/bin/java`.
 - **MCP entry:**
   ```json
   { "command": "/opt/homebrew/opt/openjdk@21/bin/java", "args": ["-jar", "/ABS/PATH/TO/brk-token-carry/runtimes/java/build/brk-token-carry.jar", "mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "kiro" } }
@@ -258,7 +626,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   ./runtimes/go/build.sh
   # Outputs runtimes/go/bin/brk-token-carry (~9.6 MB static binary)
   ```
-  Cross-compile for another OS if you want:
+  Cross-compile if you need another OS:
   ```bash
   cd runtimes/go
   GOOS=linux GOARCH=amd64 go build -o bin/brk-token-carry-linux ./cmd/brk-token-carry
@@ -273,7 +641,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   "$GO_BIN" kb recall "port"
   "$GO_BIN" stats
   ```
-- **Why pick Go:** Copy one self-contained binary onto a clean server or container — nothing else needs to be installed on that machine.
+- **When Go fits best:** You want one static binary you can copy onto a clean box or container with zero setup.
 - **MCP entry:**
   ```json
   { "command": "/ABS/PATH/TO/brk-token-carry/runtimes/go/bin/brk-token-carry", "args": ["mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "claude" } }
@@ -284,11 +652,11 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 ### Rust 1.78+
 
 - **Files:** `runtimes/rust/` (`Cargo.toml` has an empty `[dependencies]` section)
-  - `src/json.rs` — zero-crate RFC 8259 parser/serializer.
+  - `src/json.rs` — zero-crate RFC 8259 parser/writer.
   - `src/sha256.rs` — 60-line pure FIPS 180-4 SHA-256.
   - `src/core.rs` — `repo_map`, `read_slice`, `run_compact`, `telemetry.jsonl`.
   - `src/kb.rs` — SQLite schema v4 (`kb.db` / `global_kb.db`, WAL + FTS5 + `kb_confirm` + `query_log`) via system `sqlite3` CLI with hex-escaped SQL literals.
-  - `src/worker.rs` — pure `std::net::TcpStream` HTTP client for local Ollama / local servers, plus OS `curl` subprocess for `https://` APIs (because Rust's `std` doesn't bundle TLS).
+  - `src/worker.rs` — pure `std::net::TcpStream` HTTP client for Ollama / local servers, plus OS `curl` for `https://` APIs (because Rust's `std` doesn't bundle TLS).
   - `src/main.rs` — stdio MCP loop + CLI.
 - **Build (offline, ~5 seconds):**
   ```bash
@@ -306,7 +674,7 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
   "$RS_BIN" kb brief --scope both
   "$RS_BIN" stats
   ```
-- **Why pick Rust:** Smallest binary (868 KB) and fastest measured startup (~2.5 ms warm, ~4.9 ms full MCP session).
+- **When Rust fits best:** Smallest binary (868 KB) and fastest measured startup (~2.5 ms warm, ~4.9 ms full MCP session).
 - **MCP entry:**
   ```json
   { "command": "/ABS/PATH/TO/brk-token-carry/runtimes/rust/bin/brk-token-carry", "args": ["mcp"], "env": { "BRK_TOKEN_CARRY_HOST": "copilot" } }
@@ -316,8 +684,8 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 
 ### Node.js 18+
 
-- **File:** `runtimes/node/brk-token-carry.mjs` — single ES module, zero `npm install`, zero build step. Uses `node:fs`, `node:crypto`, `node:sqlite` (`DatabaseSync`), `node:child_process`, `node:http`, `node:https`, and `node:readline`.
-- **Includes:** All 11 core tools **plus `session_metrics`** and full 24+ extension `repo_map`.
+- **File:** `runtimes/node/brk-token-carry.mjs` — one ES module, zero `npm install`, no build step. Uses `node:fs`, `node:crypto`, `node:sqlite` (`DatabaseSync`), `node:child_process`, `node:http`, `node:https`, and `node:readline`.
+- **Includes:** All 11 core tools **plus `session_metrics`** and the full 24+ extension `repo_map`.
 - **Direct usage:**
   ```bash
   node runtimes/node/brk-token-carry.mjs version
@@ -337,8 +705,8 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 
 ### Ruby 2.6+
 
-- **File:** `runtimes/ruby/brk_token_carry.rb` — single file, zero gems, written specifically to stay compatible with stock macOS Ruby 2.6 (`require "json"`, `"digest"`, `"net/http"`, `"open3"`, `"pathname"`, `"time"`).
-- **Includes:** All 11 core tools **plus `session_metrics`**, SQLite (`sqlite3` CLI), and full 24+ extension `repo_map`.
+- **File:** `runtimes/ruby/brk_token_carry.rb` — one file, zero gems, written to run cleanly even on stock macOS Ruby 2.6 (`json`, `digest`, `net/http`, `open3`, `pathname`, `time`).
+- **Includes:** All 11 core tools **plus `session_metrics`**, SQLite (`sqlite3` CLI), and the full 24+ extension `repo_map`.
 - **Direct usage:**
   ```bash
   ruby runtimes/ruby/brk_token_carry.rb version
@@ -356,9 +724,9 @@ Full OS-by-OS compiler install commands (macOS, Linux, Windows) live in **[RUNTI
 
 ---
 
-## 6. How `repo_map` parses 24+ file types (and its limits)
+## 7. How `repo_map` parses 24+ file types (and where it falls short)
 
-To avoid shipping Tree-sitter native bindings, `repo_map` uses Python's real `ast.parse` for `.py` files and targeted single-line regexes for everything else:
+To stay free of native Tree-sitter bindings, `repo_map` uses Python's real `ast.parse` for `.py` files and targeted single-line regexes for everything else:
 
 | Language family | Extensions | What gets extracted |
 | --- | --- | --- |
@@ -377,34 +745,34 @@ To avoid shipping Tree-sitter native bindings, `repo_map` uses Python's real `as
 | **Terraform** | `.tf` | `resource "type" "name"`, `data`, `module`, `variable`, `output` |
 | **C / C++** | `.c`, `.cc`, `.cpp`, `.cxx`, `.h`, `.hpp` | `class`, `struct`, `enum`, top-level function definitions |
 
-Skipped directories: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `target`, `.next`, `.cache`, `renders`, `out`, `coverage`, `vendor`, `Pods`, `.dart_tool`, `.terraform`, `.brk-token-carry`, and dot-directories. Default caps: `max_files=80`, `max_symbols_per_file=20`.
+Skipped directories: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `dist`, `build`, `target`, `.next`, `.cache`, `renders`, `out`, `coverage`, `vendor`, `Pods`, `.dart_tool`, `.terraform`, `.brk-token-carry`, and dot-directories. Default limits: `max_files=80`, `max_symbols_per_file=20`.
 
-**Honest limitation:** Regex extraction is line-based. Multi-line signatures split awkwardly across lines or heavily nested macros can be missed. If you need 100% grammar fidelity on a tricky file, use `read_slice` on just that line range after `repo_map` points you there.
+**Where it falls short:** Regex scanning is line-based. Multi-line signatures or heavy macros can slip past it. When a file looks tricky, follow `repo_map`'s line numbers with `read_slice`.
 
-*(Note: Python, Node.js, and Ruby already cover all 24+ extensions above. Java, Go, and Rust cover `.py`, `.js/.ts`, `.java`, `.kt`, `.go`, `.rs`, and `.c/.cpp/.h`.)*
+*(Python, Node.js, and Ruby cover all 24+ extensions above. Java, Go, and Rust cover `.py`, `.js/.ts`, `.java`, `.kt`, `.go`, `.rs`, and `.c/.cpp/.h`.)*
 
 ---
 
-## 7. Setting up Claude Code, Gemini, Copilot, and Kiro
+## 8. Setting up Claude Code, Gemini, Copilot, and Kiro
 
 ### Automated setup (recommended)
-Always preview first with `--dry-run`. Existing JSON/Markdown files get backed up to `<file>.brk-token-carry.bak` and existing MCP servers are preserved.
+Run `--dry-run` first so you can see every file it plans to touch. Existing JSON and Markdown files are backed up to `<file>.brk-token-carry.bak`, and your other MCP servers stay untouched.
 
 ```bash
 # Global (applies to every repo on your machine)
 brk-token-carry install-global --hosts all --runtime rust --dry-run
 brk-token-carry install-global --hosts all --runtime rust    # python | java | go | rust | node | ruby
 
-# Mix runtimes per editor if you want
+# Mix runtimes per editor if you prefer
 brk-token-carry install-global --hosts kiro --runtime java
 brk-token-carry install-global --hosts claude --runtime go
 brk-token-carry install-global --hosts copilot --runtime node
 
-# Or keep configs strictly inside one repository
+# Or keep configs strictly inside one repo
 brk-token-carry init /path/to/repo --hosts all --runtime python
 ```
 
-### Exact config paths & top-level JSON keys
+### Exact config paths and top-level JSON keys
 
 | Host | Global MCP file | Repo MCP file | JSON key | Rules / ignore / skill |
 | --- | --- | --- | --- | --- |
@@ -414,53 +782,55 @@ brk-token-carry init /path/to/repo --hosts all --runtime python
 | **GitHub Copilot (VS Code)** | `~/Library/Application Support/Code/User/mcp.json` *(macOS)* · `~/.config/Code/User/mcp.json` *(Linux)* · `%APPDATA%\Code\User\mcp.json` *(Win)* | `.vscode/mcp.json` | `servers` *(+ `"type":"stdio"`)* | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md` (`applyTo`), `.copilotignore` |
 | **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` *(+ `disabled`, `autoApprove`)* | `~/.kiro/steering/brk-token-carry.md`, `~/.kiro/settings/kiroignore`, `~/.kiro/hooks/brk-token-carry.json` |
 
----
-
-## 8. Using the skill in a real coding session
-
-The agent-readable workflow file is at **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**. Here is what a normal session looks like in practice:
-
-1. **First turn:** Ask the agent to call `kb_brief(scope="both")`. It pulls back 10–20 short lines covering repo architecture, test commands, traps, and your global rules. If an entry says `[FRESH]`, don't open the file. If it says `[STALE: src/auth.py]`, only inspect `src/auth.py`.
-2. **Exploring a new folder:** Call `repo_map("src")` instead of opening 15 files. Pick the one file and line range that actually matters.
-3. **Reading code:** Call `read_slice("src/auth.py", 40, 120)`. If you ask again before editing it, you get `UNCHANGED` (~24 tokens instead of hundreds).
-4. **Running builds/tests:** Run `run_compact("mvn test -Dtest=OrderServiceTest")` or `run_compact("cargo test")`. Full output is saved under `~/.brk-token-carry/logs/`; only exit code, errors, and the tail come back.
-5. **Small tedious chores:** Call `local_worker(task="Write a short commit message", file_path="diff.txt")` — hits local Ollama first (zero cloud tokens).
-6. **End of a tricky discovery:** Call `kb_save(key="jwt-refresh", summary="refresh() rotates cookies on 401; must run before CSRF check", source_files=["src/auth.py"], tokens_burnt=9000, scope="repo")`. Tomorrow's session in *any* editor skips those 9,000 tokens.
-7. **Browser chat with no MCP:** Run `brk-token-carry kb export --scope both` and paste the Markdown card once.
-8. **Long thread getting expensive:** Run `brk-token-carry handoff`, fill in the ≤40-line `HANDOFF.md`, and start a fresh chat with only that file.
+*(Java, Go, and Rust expose 11 tools instead of 12, so Kiro simply ignores `session_metrics` in `autoApprove` if you pick one of those runtimes.)*
 
 ---
 
-## 9. Using the Comfy-style Token Board UI
+## 9. Using the skill during a normal coding session
 
-`src/brk_token_carry/dashboard.py` runs a zero-dependency local web server (`http.server.ThreadingHTTPServer`) with a single self-contained HTML page — no CDN fonts, no JS bundles, works offline.
+The agent-readable workflow lives at **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**. Here is how a typical session plays out:
+
+1. **First turn:** The assistant calls `kb_brief(scope="both")`. If it sees saved notes in a new session, it asks once whether to continue with them (`kb_confirm(keep=true)`) or wipe the repo DB (`kb_confirm(keep=false, scope="repo")`). Once confirmed, `[FRESH]` lines stay unread; only `[STALE: ...]` files get re-opened.
+2. **Exploring an unfamiliar folder:** Call `repo_map("src")` instead of opening 15 files. Jump straight to the one file and line range that matters.
+3. **Reading code:** Call `read_slice("src/auth.py", 40, 120)`. Ask again before editing and it replies `UNCHANGED` (~24 tokens instead of hundreds).
+4. **Running builds or tests:** Run `run_compact("mvn test -Dtest=OrderServiceTest")` or `run_compact("cargo test")`. Full logs stay under `~/.brk-token-carry/logs/`; only exit code, unique errors, and the tail return.
+5. **Tedious small tasks:** Call `local_worker(task="Write a short commit message", file_path="diff.txt")` — hits local Ollama first (zero cloud tokens).
+6. **Saving what you learned:** `kb_save(...)` writes immediately without asking permission, and every tool call + output auto-logs to `query_log` with secrets scrubbed. Tomorrow's chat in *any* editor skips re-discovering that fact.
+7. **Browser chat with no MCP:** Run `brk-token-carry kb export --scope both` and paste the short card once.
+8. **Long thread getting bloated:** Run `brk-token-carry handoff`, fill in the ≤40-line `HANDOFF.md`, and start a fresh chat with only that file attached.
+
+---
+
+## 10. The Comfy-style Token Board UI
+
+`src/brk_token_carry/dashboard.py` serves a zero-dependency local web page (`http.server.ThreadingHTTPServer`) with no CDN fonts, no JS bundles, and full offline support.
 
 ```bash
 # Live board (polls /api/dashboard every 3s)
 brk-token-carry ui --port 8765 --budget 200000
 
-# Standalone offline HTML snapshot (zero server required)
+# Standalone offline HTML snapshot (no server needed)
 brk-token-carry ui --export token-board.html
 ```
 
-It displays four connected nodes on a soft charcoal dotted canvas:
-- **01 · Tokens Available** — `budget − burnt` with `% left` and presets (`Claude / Kiro 200K`, `Copilot 128K`, `Gemini 1M`, or any custom number persisted in `~/.brk-token-carry/ui_budget.json`).
+Four connected nodes sit on a charcoal dotted canvas:
+- **01 · Tokens Available** — `budget − burnt` with `% left` and presets (`Claude / Kiro 200K`, `Copilot 128K`, `Gemini 1M`, or a custom value saved in `~/.brk-token-carry/ui_budget.json`).
 - **02 · Tokens Burnt** — total tokens sent into context for the selected session.
-- **03 · Tokens Saved** — estimated tokens avoided vs raw input size.
-- **04 · Persistent KB** — repo + global note counts and `[FRESH]` / `[STALE]` health.
+- **03 · Tokens Saved** — estimated tokens avoided versus raw input size.
+- **04 · Persistent KB** — repo + global note counts, total `query_log` rows logged, and `[FRESH]` / `[STALE]` health.
 
-Below the flow row you get **Savings by Tool** bars, **Hosts & Runtimes** pills, and the **Session Activity** table. Click any session chip (or use the dropdown) to zoom into one session. If your log is empty, click **Preview** to look at sample layout data (clearly tagged `PREVIEW DATA`; nothing is written to disk).
+Below the nodes you get **Savings by Tool** bars, **Hosts & Runtimes** pills, and the **Session Activity** table. Click any session chip (or use the dropdown) to inspect one session. If your log is still empty, hit **Preview** to look at sample layout data (tagged `PREVIEW DATA`; nothing is written to disk).
 
 Local HTTP endpoints served by `brk-token-carry ui`:
 - `GET /` — the dashboard HTML.
 - `GET /api/dashboard?session=<id|all>&budget=<int>` — live JSON snapshot.
 - `POST /api/budget` with `{"budget": 200000}` — saves the default budget to `~/.brk-token-carry/ui_budget.json`.
 
-Inside chat (Python, Node.js, or Ruby MCP), call `session_metrics(budget=200000, session_id="all")` to get the same Available / Burnt / Saved readout without leaving your editor.
+Inside chat (Python, Node.js, or Ruby MCP), call `session_metrics(budget=200000, session_id="all")` to get the same Available / Burnt / Saved summary without leaving your editor.
 
 ---
 
-## 10. How `local_worker` talks to each model API
+## 11. How `local_worker` talks to each model API
 
 When `backend="auto"`, every runtime tries these in order and falls through on connection errors or missing env vars:
 
@@ -471,11 +841,11 @@ When `backend="auto"`, every runtime tries these in order and falls through on c
 
 *Note for GitHub Copilot users:* GitHub retired `models.github.ai` on July 30, 2026. Connect Copilot to `brk-token-carry` via MCP and point `local_worker` at Ollama, Azure AI Foundry (`openai_compat`), Anthropic, or Gemini.
 
-Inputs over 40,000 characters are trimmed before sending to the worker model.
+Inputs longer than 40,000 characters are trimmed before sending to the worker model.
 
 ---
 
-## 11. Full tool & CLI reference
+## 12. Full tool and CLI reference
 
 | MCP tool | Arguments (defaults) | CLI equivalent |
 | --- | --- | --- |
@@ -492,11 +862,11 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 | `session_metrics` *(Py/Node/Ruby)* | `root="."`, `session_id="all"`, `budget=200000` | `metrics` *(Node/Ruby)* or `brk-token-carry ui` *(Python)* |
 | `get_stats` | *(none)* | `brk-token-carry stats [--json]` |
 
-*\*required parameter.* Extra Python-only CLI commands: `init`, `install-global`, `kb bootstrap`, `handoff`, `ui`.
+*\*required parameter.* Extra Python-only CLI commands: `init`, `install-global`, `kb bootstrap`, `kb log`, `handoff`, `ui`.
 
 ---
 
-## 12. Environment variables
+## 13. Environment variables
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -516,15 +886,15 @@ Inputs over 40,000 characters are trimmed before sending to the worker model.
 
 ---
 
-## 13. Common gotchas & privacy
+## 14. Common gotchas and privacy
 
-- **Undo a global install:** Every modified file gets a `<file>.brk-token-carry.bak` sibling. Move it back to revert.
-- **Invalid JSON error during `install-global`:** Strict JSON is required — strip comments or trailing commas in existing `mcp.json` files first.
-- **Homebrew `node` crashes with `libllhttp` mismatch after installing `rust`:** Run `brew upgrade node` so Node relinks against the new `llhttp`.
-- **Rust HTTPS fails:** Make sure `curl` is on `PATH` (only needed for `https://` fallback APIs; local Ollama doesn't need it).
+- **Undo a global install:** Every modified file has a `<file>.brk-token-carry.bak` sibling. Move it back to revert.
+- **Invalid JSON error during `install-global`:** Strict JSON is required — remove comments or trailing commas in existing `mcp.json` files first.
+- **Homebrew `node` crashes with `libllhttp` mismatch after installing `rust`:** Run `brew upgrade node` so Node relinks against the newer `llhttp`.
+- **Rust HTTPS fails:** Check that `curl` is on `PATH` (only needed for `https://` fallback APIs; local Ollama doesn't need it).
 - **`UNCHANGED` when you actually want the code again:** Pass `force=true` (MCP) or `--force` (CLI).
-- **Reset local state:** Delete `~/.brk-token-carry/telemetry.jsonl`, `slice_cache.json`, or `global_kb.db` (or run `brk-token-carry kb clean --scope both`).
-- **Privacy:** Everything stays on your machine. No phone-home analytics, no background uploads. Cloud APIs are only called if you explicitly configure keys and hit a `local_worker` fallback route.
+- **Reset local state:** Run `brk-token-carry kb clean --scope both`, or delete `~/.brk-token-carry/telemetry.jsonl` / `slice_cache.json`.
+- **Privacy:** Everything lives on your machine. No phone-home analytics, no background uploads. Cloud APIs are only called if you configure keys and hit a `local_worker` fallback route, and keys matched by the redactor never land in `query_log`.
 
 ## License
 

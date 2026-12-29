@@ -2,7 +2,7 @@
 
 A practical walkthrough for setting up `brk-token-carry` globally or inside a single repo, keeping notes across sessions, and running it with Claude Code, Gemini CLI / Antigravity, GitHub Copilot, or AWS Kiro.
 
-If you want to run it on **Java 21, Go, or Rust** instead of Python, jump to **[RUNTIMES.md](RUNTIMES.md)**. The agent skill file is at **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**.
+If you want to run it on **Java 21, Go, Rust, Node.js, or Ruby** instead of Python, jump to **[RUNTIMES.md](RUNTIMES.md)**. For visual flow and sequence diagrams for each editor, see **[README.md §3](README.md#3-flow-and-sequence-diagrams-core--every-host)**. The agent skill file is at **[skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md)**.
 
 ## 1. What you need
 

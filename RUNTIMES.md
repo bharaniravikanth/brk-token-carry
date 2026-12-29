@@ -212,6 +212,8 @@ If you prefer editing your config by hand, replace `/ABS/PATH/TO/brk-token-carry
 | **GitHub Copilot (VS Code)** | `~/Library/Application Support/Code/User/mcp.json` *(macOS)* / `~/.config/Code/User/mcp.json` *(Linux)* / `%APPDATA%\Code\User\mcp.json` *(Win)* | `.vscode/mcp.json` | `servers` | `"type": "stdio"` |
 | **AWS Kiro** | `~/.kiro/settings/mcp.json` | `.kiro/settings/mcp.json` | `mcpServers` | `"disabled": false`, `"autoApprove": ["kb_brief","kb_confirm","kb_save","kb_recall","kb_export","repo_map","read_slice","session_metrics","get_stats"]` |
 
+Want to see how each editor connects step by step? Check the flow and sequence diagrams in **[README.md §3](README.md#3-flow-and-sequence-diagrams-core--every-host)**.
+
 ## 6. Installing the skill file
 
 The standalone skill lives at [skills/brk-token-carry/SKILL.md](skills/brk-token-carry/SKILL.md).
