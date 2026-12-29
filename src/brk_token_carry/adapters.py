@@ -77,10 +77,10 @@ SKILL_MD = """---
 name: brk-token-carry
 description: >-
   Cuts wasted LLM tokens and carries forward saved repo/global notes across Claude Code, Gemini CLI /
-  Antigravity, GitHub Copilot, and AWS Kiro. Runs on Python, Java 21, Go, or Rust with zero external
-  dependencies. Use when starting a session, saving/searching project notes, compacting build/test
-  logs, mapping a repo before reading files, reading cached line slices, or handing small tasks to
-  Ollama, OpenAI-compatible servers, Anthropic Haiku 5.5, or Gemini Helium.
+  Antigravity, GitHub Copilot, and AWS Kiro. Runs on Python, Java 21, Go, Rust, Node.js, or Ruby with
+  zero external dependencies. Use when starting a session, saving/searching project notes, compacting
+  build/test logs, mapping a repo before reading files, reading cached line slices, or handing small
+  tasks to Ollama, OpenAI-compatible servers, Anthropic Haiku 5.5, or Gemini Helium.
 ---
 
 # brk-token-carry
@@ -91,14 +91,14 @@ Keep context small and don't re-learn the same codebase twice.
 2. When you work out a non-obvious command, endpoint, or gotcha, save a short note via `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)`.
 3. For web chats without MCP support, run `kb_export(scope="both")` and paste the short Markdown card.
 4. Keep `.claudeignore`, `.geminiignore`, `.copilotignore`, and `.kiroignore` blocking binaries, media, `target/`, `build/`, `node_modules/`, and `.env*`.
-5. Run `repo_map(root)` before opening unfamiliar folders (Python, Java/Spring annotations, Kotlin, Go, Rust, JS/TS, C/C++).
+5. Run `repo_map(root)` before opening unfamiliar folders (24+ extensions across Python, JS/TS/Vue/Svelte, Java/Spring, Kotlin, Scala, Go, Rust, C#, Ruby, PHP, Swift, Dart, Elixir, Lua, Shell, SQL, Terraform, C/C++).
 6. Read targeted ranges with `read_slice(path, start_line, end_line)`. Repeated unchanged slices return `UNCHANGED (cached sha256=...)`.
 7. Wrap noisy commands (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`.
 8. Hand off summaries, JSON extraction, and commit messages to `local_worker(task, file_path)` (Ollama -> OpenAI-compat -> Anthropic -> Gemini).
 9. Run `session_metrics` for per-session Available / Burnt / Saved totals, or run `brk-token-carry ui` for the Comfy-style token board.
 10. Run `get_stats()` to check rough cumulative savings across hosts and runtimes.
 
-All 4 runtimes (Python, Java 21, Go, Rust) share the same 10 tools and state files.
+All 6 runtimes (Python, Java 21, Go, Rust, Node.js, Ruby) share the same 11 core tools (12 on Python/Node/Ruby) and SQLite databases (`kb.db` + `global_kb.db`).
 """
 
 HANDOFF_STEERING = """---
