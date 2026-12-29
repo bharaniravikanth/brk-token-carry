@@ -1,4 +1,12 @@
-"""Generate per-repo and GLOBAL token-saving configs for Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro."""
+"""Generate per-repo and GLOBAL token-saving configs for Claude Code, Gemini/Antigravity, GitHub Copilot, and AWS Kiro.
+
+Supports 4 interchangeable zero-dependency MCP server runtimes:
+- python (default) — Python 3.10+ stdlib
+- java             — Java 21+ JAR (`runtimes/java/build/token-shield.jar`)
+- go               — Go 1.22+ static binary (`runtimes/go/bin/token-shield`)
+- rust             — Rust 1.78+ native binary (`runtimes/rust/bin/token-shield`)
+All 4 runtimes share the exact same 10 MCP tools, KB files, slice cache, and telemetry.jsonl.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +17,7 @@ import sys
 from pathlib import Path
 
 ALL_HOSTS = ("claude", "gemini", "copilot", "kiro")
+ALL_RUNTIMES = ("python", "java", "go", "rust")
 BLOCK_START = "<!-- token-shield:start -->"
 BLOCK_END = "<!-- token-shield:end -->"
 
@@ -45,17 +54,17 @@ animation-toolkits/
 """
 
 CORE_RULES = """# token-shield Core Rules (keep <= 40 lines to save prompt tokens every turn)
-1. START EVERY SESSION by calling `kb_brief` (merges repo + global KB across ALL 4 hosts).
+1. START EVERY SESSION by calling `kb_brief` (merges repo + global KB across ALL 4 hosts & runtimes).
 2. Persist verified facts, commands, arch notes & gotchas via `kb_save` (`scope="global"` for cross-repo facts).
 3. Only re-read files flagged `[STALE]` by `kb_brief`/`kb_recall`; call `repo_map` before reading unfamiliar dirs.
 4. Call `read_slice(path, start, end)` instead of dumping full files; skip `UNCHANGED` cached slices.
-5. Wrap noisy builds/tests (`mvn`, `pytest`, `npm`, `ffmpeg`, `blender`) with `run_compact`.
+5. Wrap noisy builds/tests (`mvn`, `gradle`, `cargo`, `go test`, `pytest`, `npm`, `ffmpeg`) with `run_compact`.
 6. Offload summaries, JSON extract, commit msgs & diff triage to `local_worker` (Ollama/OpenAI-compat/Anthropic/Gemini).
 7. Use `kb_export` to paste a tiny Knowledge Card into any web/non-MCP chat model; disable idle MCP servers.
 """
 
 JAVA_RULES = """# Java / Spring / Middleware Guidelines (loaded only on *.java files)
-- Prefer constructor injection and explicit typed DTOs; keep logs structured.
+- Prefer constructor injection and explicit typed DTOs; keep logs structured (SLF4J).
 - Run targeted Maven/Gradle tests via `run_compact` (e.g. `mvn test -Dtest=ClassName`).
 """
 
@@ -67,20 +76,23 @@ TS_RULES = """# TypeScript / React Guidelines (loaded only on *.ts/*.tsx files)
 SKILL_MD = """---
 name: token-shield
 description: >-
-  Reduce LLM input/output tokens and carry forward a persistent Knowledge Base (repo + global) across
-  Claude Code, Gemini CLI / Antigravity, GitHub Copilot, and AWS Kiro. Use when starting a session,
-  saving/recalling cross-session knowledge, summarizing noisy logs, mapping a repo, reading cached
-  line slices, or offloading boilerplate/JSON tasks to Ollama, OpenAI-compat, Anthropic Haiku 5.5, or Gemini.
+  Reduce LLM input/output tokens and carry forward a persistent Repo + Global Knowledge Base across
+  Claude Code, Gemini CLI / Antigravity, GitHub Copilot, and AWS Kiro — powered by your choice of
+  Python, Java 21, Go, or Rust zero-dependency MCP runtime. Use when starting a session, saving or
+  recalling cross-session knowledge, compacting Maven/Gradle/Cargo/Go/pytest logs, mapping a repo,
+  reading cached line slices, or offloading boilerplate/JSON tasks to Ollama, OpenAI-compat,
+  Anthropic Haiku 5.5, or Gemini Helium.
 ---
 
-# token-shield Workflow (All 4 Hosts · All Models · Carry Forward Understanding)
+# token-shield Workflow (4 Runtimes · 4 Hosts · All Models)
 1. Start lean: call `kb_brief(scope="both")` FIRST so verified repo + global knowledge carries forward (`[FRESH]` = trust it, `[STALE]` = re-read only that modified file!).
-2. Persist once: call `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)` so future sessions across Claude, Gemini, Copilot & Kiro never re-burn those tokens.
+2. Persist once: call `kb_save(key, summary, scope="repo|global", source_files=[...], tokens_burnt=...)` so future sessions across ALL 4 hosts and ALL 4 runtimes never re-burn those tokens.
 3. Non-MCP / web chats: call `kb_export(scope="both")` for a compact copy-pasteable Markdown Knowledge Card.
 4. Block noise: keep `.claudeignore`/`.geminiignore`/`.copilotignore`/`.kiroignore` excluding binaries, renders, media & secrets.
-5. Index & slice: call `repo_map(root)` (up to ~97.3% smaller on discovery) and `read_slice(path, start_line, end_line)` (SHA-256 cached).
-6. Compact logs & offload grunt work: use `run_compact(command)` and `local_worker(task, file_path)` (Ollama / OpenAI-compat / Anthropic / Gemini).
-7. Measure ROI: call `get_stats()` or run `token-shield stats`.
+5. Index & slice: call `repo_map(root)` (Java/Spring annotations, Go funcs/types, Rust fn/struct/trait/impl, Python AST, JS/TS) and `read_slice(path, start_line, end_line)` (SHA-256 cached).
+6. Compact logs & offload grunt work: use `run_compact(command)` (strips ANSI, progress, and Spring/JDK reflection noise) and `local_worker(task, file_path)` (Ollama / OpenAI-compat / Anthropic / Gemini).
+7. Switch runtime anytime without losing data: `python`, `java`, `go`, and `rust` all read/write the exact same `.token-shield/kb.json`, `~/.token-shield/global_kb.json`, `slice_cache.json`, and `telemetry.jsonl`.
+8. Measure ROI: call `get_stats()` or run `token-shield stats`.
 """
 
 HANDOFF_STEERING = """---
@@ -102,14 +114,41 @@ def _normalize_hosts(hosts: list[str] | None) -> list[str]:
     return [h for h in hosts if h in ALL_HOSTS]
 
 
-def _mcp_entry(host: str, python_exe: str, src_path: str) -> dict:
+def _normalize_runtime(runtime: str | None) -> str:
+    r = (runtime or "python").strip().lower()
+    if r not in ALL_RUNTIMES:
+        raise ValueError(f"Unsupported runtime '{runtime}'. Choose one of: {', '.join(ALL_RUNTIMES)}")
+    return r
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _resolve_java_bin() -> str:
+    brew_java = Path("/opt/homebrew/opt/openjdk@21/bin/java")
+    if brew_java.exists():
+        return str(brew_java)
+    found = shutil.which("java")
+    return found if found else "java"
+
+
+def _mcp_entry(host: str, runtime: str, python_exe: str, src_path: str) -> dict:
+    repo = _repo_root()
+    env = {"TOKEN_SHIELD_HOST": host}
+    if runtime == "java":
+        jar_path = repo / "runtimes" / "java" / "build" / "token-shield.jar"
+        return {"command": _resolve_java_bin(), "args": ["-jar", str(jar_path), "mcp"], "env": env}
+    if runtime == "go":
+        bin_path = repo / "runtimes" / "go" / "bin" / ("token-shield.exe" if sys.platform.startswith("win") else "token-shield")
+        return {"command": str(bin_path), "args": ["mcp"], "env": env}
+    if runtime == "rust":
+        bin_path = repo / "runtimes" / "rust" / "bin" / ("token-shield.exe" if sys.platform.startswith("win") else "token-shield")
+        return {"command": str(bin_path), "args": ["mcp"], "env": env}
     return {
         "command": python_exe,
         "args": ["-m", "token_shield.mcp_server"],
-        "env": {
-            "PYTHONPATH": src_path,
-            "TOKEN_SHIELD_HOST": host,
-        },
+        "env": {"PYTHONPATH": src_path, "TOKEN_SHIELD_HOST": host},
     }
 
 
@@ -140,7 +179,6 @@ def _merge_json_server(
     backups: list[str],
     dry_run: bool = False,
 ) -> None:
-    """Non-destructively merge one MCP server entry into a JSON config file, preserving all other keys."""
     data: dict = {}
     if path.exists():
         try:
@@ -172,7 +210,6 @@ def _upsert_managed_markdown(
     backups: list[str],
     dry_run: bool = False,
 ) -> None:
-    """Insert or replace ONLY the token-shield marked block inside an existing Markdown rules file."""
     block = f"{BLOCK_START}\n{body.strip()}\n{BLOCK_END}\n"
     if path.exists():
         existing = path.read_text(encoding="utf-8")
@@ -204,11 +241,17 @@ def _vscode_user_mcp_path(home: Path, platform_name: str, app_data: str | None =
     return home / ".config" / "Code" / "User" / "mcp.json"
 
 
-def init_workspace(target_dir: str | Path, hosts: list[str] | None = None, overwrite: bool = False) -> dict:
-    """Scaffold per-repo token-shield rules, ignore files, hooks, and MCP configs for chosen hosts."""
+def init_workspace(
+    target_dir: str | Path,
+    hosts: list[str] | None = None,
+    runtime: str = "python",
+    overwrite: bool = False,
+) -> dict:
+    """Scaffold per-repo token-shield rules, ignore files, hooks, and MCP configs using chosen runtime."""
     root = Path(target_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     chosen = _normalize_hosts(hosts)
+    rt = _normalize_runtime(runtime)
 
     python_exe = sys.executable
     src_path = str(Path(__file__).resolve().parent.parent)
@@ -218,7 +261,7 @@ def init_workspace(target_dir: str | Path, hosts: list[str] | None = None, overw
     if "claude" in chosen:
         _write(root / "CLAUDE.md", CORE_RULES, overwrite, created, skipped)
         _write(root / ".claudeignore", IGNORE_BODY, overwrite, created, skipped)
-        mcp_claude = {"mcpServers": {"token-shield": _mcp_entry("claude", python_exe, src_path)}}
+        mcp_claude = {"mcpServers": {"token-shield": _mcp_entry("claude", rt, python_exe, src_path)}}
         _write(root / ".mcp.json", json.dumps(mcp_claude, indent=2) + "\n", overwrite, created, skipped)
         hooks_claude = {
             "hooks": {
@@ -228,7 +271,7 @@ def init_workspace(target_dir: str | Path, hosts: list[str] | None = None, overw
                         "hooks": [
                             {
                                 "type": "command",
-                                "command": f"{python_exe} -c \"import sys; print('Tip: wrap noisy commands with token-shield run -- <cmd>')\"",
+                                "command": f"{python_exe} -c \"print('Tip: wrap noisy commands with token-shield run -- <cmd>')\"",
                             }
                         ],
                     }
@@ -242,7 +285,7 @@ def init_workspace(target_dir: str | Path, hosts: list[str] | None = None, overw
         _write(root / ".geminiignore", IGNORE_BODY, overwrite, created, skipped)
         _write(root / ".agents" / "rules" / "token-saver.md", CORE_RULES, overwrite, created, skipped)
         _write(root / ".agents" / "skills" / "token-shield" / "SKILL.md", SKILL_MD, overwrite, created, skipped)
-        mcp_gemini = {"mcpServers": {"token-shield": _mcp_entry("gemini", python_exe, src_path)}}
+        mcp_gemini = {"mcpServers": {"token-shield": _mcp_entry("gemini", rt, python_exe, src_path)}}
         _write(root / ".agents" / "mcp.gemini.example.json", json.dumps(mcp_gemini, indent=2) + "\n", overwrite, created, skipped)
 
     if "copilot" in chosen:
@@ -250,7 +293,7 @@ def init_workspace(target_dir: str | Path, hosts: list[str] | None = None, overw
         _write(root / ".github" / "instructions" / "java.instructions.md", '---\napplyTo: "**/*.java"\n---\n' + JAVA_RULES, overwrite, created, skipped)
         _write(root / ".github" / "instructions" / "ts.instructions.md", '---\napplyTo: "**/*.{ts,tsx}"\n---\n' + TS_RULES, overwrite, created, skipped)
         _write(root / ".copilotignore", IGNORE_BODY, overwrite, created, skipped)
-        mcp_copilot = {"servers": {"token-shield": {"type": "stdio", **_mcp_entry("copilot", python_exe, src_path)}}}
+        mcp_copilot = {"servers": {"token-shield": {"type": "stdio", **_mcp_entry("copilot", rt, python_exe, src_path)}}}
         _write(root / ".vscode" / "mcp.json", json.dumps(mcp_copilot, indent=2) + "\n", overwrite, created, skipped)
 
     if "kiro" in chosen:
@@ -262,43 +305,47 @@ def init_workspace(target_dir: str | Path, hosts: list[str] | None = None, overw
         kiro_mcp = {
             "mcpServers": {
                 "token-shield": {
-                    **_mcp_entry("kiro", python_exe, src_path),
+                    **_mcp_entry("kiro", rt, python_exe, src_path),
                     "disabled": False,
                     "autoApprove": ["kb_brief", "kb_recall", "kb_export", "repo_map", "read_slice", "get_stats"],
                 }
             }
         }
         _write(root / ".kiro" / "settings" / "mcp.json", json.dumps(kiro_mcp, indent=2) + "\n", overwrite, created, skipped)
+        stats_cmd = (
+            f"PYTHONPATH={src_path} {python_exe} -m token_shield.cli stats"
+            if rt == "python"
+            else " ".join([_mcp_entry("kiro", rt, python_exe, src_path)["command"], *_mcp_entry("kiro", rt, python_exe, src_path)["args"][:-1], "stats"])
+        )
         kiro_hooks = {
             "version": "v1",
             "hooks": [
                 {
                     "name": "Token Shield Handoff Reminder",
                     "trigger": "Stop",
-                    "action": {
-                        "type": "command",
-                        "command": f"PYTHONPATH={src_path} {python_exe} -m token_shield.cli stats",
-                    },
+                    "action": {"type": "command", "command": stats_cmd},
                 }
             ],
         }
         _write(root / ".kiro" / "hooks" / "token-shield.json", json.dumps(kiro_hooks, indent=2) + "\n", overwrite, created, skipped)
 
-    return {"target": str(root), "hosts": chosen, "created": created, "skipped": skipped}
+    return {"target": str(root), "hosts": chosen, "runtime": rt, "created": created, "skipped": skipped}
 
 
 def install_global(
     hosts: list[str] | None = None,
+    runtime: str = "python",
     home_dir: str | Path | None = None,
     app_data: str | None = None,
     platform_name: str | None = None,
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> dict:
-    """Non-destructively install token-shield globally across ALL 4 hosts (backs up modified files)."""
+    """Non-destructively install token-shield globally across ALL 4 hosts using python, java, go, or rust."""
     home = Path(home_dir).expanduser().resolve() if home_dir else Path.home()
     plat = platform_name or sys.platform
     chosen = _normalize_hosts(hosts)
+    rt = _normalize_runtime(runtime)
     python_exe = sys.executable
     src_path = str(Path(__file__).resolve().parent.parent)
 
@@ -309,91 +356,62 @@ def install_global(
 
     if "claude" in chosen:
         _merge_json_server(
-            home / ".claude.json",
-            "mcpServers",
-            "token-shield",
-            _mcp_entry("claude", python_exe, src_path),
-            updated,
-            backups,
-            dry_run=dry_run,
+            home / ".claude.json", "mcpServers", "token-shield",
+            _mcp_entry("claude", rt, python_exe, src_path), updated, backups, dry_run=dry_run,
         )
         _upsert_managed_markdown(home / ".claude" / "CLAUDE.md", CORE_RULES, updated, backups, dry_run=dry_run)
 
     if "gemini" in chosen:
-        # Gemini CLI global settings + rules
         _merge_json_server(
-            home / ".gemini" / "settings.json",
-            "mcpServers",
-            "token-shield",
-            _mcp_entry("gemini", python_exe, src_path),
-            updated,
-            backups,
-            dry_run=dry_run,
+            home / ".gemini" / "settings.json", "mcpServers", "token-shield",
+            _mcp_entry("gemini", rt, python_exe, src_path), updated, backups, dry_run=dry_run,
         )
         _upsert_managed_markdown(home / ".gemini" / "GEMINI.md", CORE_RULES, updated, backups, dry_run=dry_run)
-        # Antigravity global MCP & skill (non-destructive merge into ~/.gemini/config/mcp_config.json)
         ag_cfg_dir = home / ".gemini" / "config"
         _merge_json_server(
-            ag_cfg_dir / "mcp_config.json",
-            "mcpServers",
-            "token-shield",
-            _mcp_entry("gemini", python_exe, src_path),
-            updated,
-            backups,
-            dry_run=dry_run,
+            ag_cfg_dir / "mcp_config.json", "mcpServers", "token-shield",
+            _mcp_entry("gemini", rt, python_exe, src_path), updated, backups, dry_run=dry_run,
         )
         _write(ag_cfg_dir / "skills" / "token-shield" / "SKILL.md", SKILL_MD, overwrite, created, skipped, dry_run=dry_run)
 
     if "copilot" in chosen:
         vscode_mcp = _vscode_user_mcp_path(home, plat, app_data=app_data)
         _merge_json_server(
-            vscode_mcp,
-            "servers",
-            "token-shield",
-            {"type": "stdio", **_mcp_entry("copilot", python_exe, src_path)},
-            updated,
-            backups,
-            dry_run=dry_run,
+            vscode_mcp, "servers", "token-shield",
+            {"type": "stdio", **_mcp_entry("copilot", rt, python_exe, src_path)}, updated, backups, dry_run=dry_run,
         )
 
     if "kiro" in chosen:
+        entry = _mcp_entry("kiro", rt, python_exe, src_path)
         kiro_cfg = {
-            **_mcp_entry("kiro", python_exe, src_path),
+            **entry,
             "disabled": False,
             "autoApprove": ["kb_brief", "kb_recall", "kb_export", "repo_map", "read_slice", "get_stats"],
         }
         _merge_json_server(
-            home / ".kiro" / "settings" / "mcp.json",
-            "mcpServers",
-            "token-shield",
-            kiro_cfg,
-            updated,
-            backups,
-            dry_run=dry_run,
+            home / ".kiro" / "settings" / "mcp.json", "mcpServers", "token-shield",
+            kiro_cfg, updated, backups, dry_run=dry_run,
         )
         _write(home / ".kiro" / "steering" / "token-shield.md", "---\ninclusion: always\n---\n" + CORE_RULES, overwrite, created, skipped, dry_run=dry_run)
         _write(home / ".kiro" / "settings" / "kiroignore", IGNORE_BODY, overwrite, created, skipped, dry_run=dry_run)
+        stats_cmd = (
+            f"PYTHONPATH={src_path} {python_exe} -m token_shield.cli stats"
+            if rt == "python"
+            else " ".join([entry["command"], *entry["args"][:-1], "stats"])
+        )
         kiro_hook = {
             "version": "v1",
             "hooks": [
                 {
                     "name": "Token Shield Global Stats",
                     "trigger": "Stop",
-                    "action": {
-                        "type": "command",
-                        "command": f"PYTHONPATH={src_path} {python_exe} -m token_shield.cli stats",
-                    },
+                    "action": {"type": "command", "command": stats_cmd},
                 }
             ],
         }
         _write(home / ".kiro" / "hooks" / "token-shield.json", json.dumps(kiro_hook, indent=2) + "\n", overwrite, created, skipped, dry_run=dry_run)
 
     return {
-        "home": str(home),
-        "hosts": chosen,
-        "dry_run": dry_run,
-        "updated": updated,
-        "created": created,
-        "skipped": skipped,
-        "backups": backups,
+        "home": str(home), "hosts": chosen, "runtime": rt, "dry_run": dry_run,
+        "updated": updated, "created": created, "skipped": skipped, "backups": backups,
     }

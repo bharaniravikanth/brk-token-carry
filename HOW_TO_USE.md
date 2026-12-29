@@ -1,6 +1,8 @@
 # How to Use `token-shield`
 
-This guide walks through installing, wiring globally *or* per-repo, sharing a persistent **Repo + Global Knowledge Base**, and routing across **all models** for **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro**.
+This guide walks through installing, wiring globally *or* per-repo (using your choice of **Python, Java 21, Go, or Rust** runtime), sharing a persistent **Repo + Global Knowledge Base**, and routing across **all models** for **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot**, and **AWS Kiro**.
+
+> **Want Java 21, Go, or Rust instead of Python?** See **[RUNTIMES.md](RUNTIMES.md)** for OS-specific install commands, build scripts, and exact MCP JSON snippets (all 4 runtimes share the exact same 10 tools & data files!). Reusable skill file: **[skills/token-shield/SKILL.md](skills/token-shield/SKILL.md)**.
 
 ---
 
@@ -32,11 +34,13 @@ python3 -m unittest discover -s tests -v
 Wire `token-shield` machine-wide so **every** project and chat across **Claude Code**, **Gemini CLI / Antigravity**, **GitHub Copilot (VS Code)**, and **AWS Kiro** shares the exact same MCP tools and `~/.token-shield/global_kb.json`:
 
 ```bash
-# Always preview first — zero writes
-token-shield install-global --hosts all --dry-run
+# Always preview first — zero writes (choose --runtime python | java | go | rust)
+token-shield install-global --hosts all --runtime python --dry-run
 
 # Apply non-destructively (creates *.token-shield.bak backups before touching existing files)
-token-shield install-global --hosts all
+token-shield install-global --hosts all --runtime python
+# Or switch all 4 hosts to Java 21, Go, or Rust anytime:
+token-shield install-global --hosts all --runtime java
 ```
 
 What `install-global` configures:

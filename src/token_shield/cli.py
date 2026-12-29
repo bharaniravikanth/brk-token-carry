@@ -12,8 +12,8 @@ from . import adapters, compactor, knowledge_store, local_worker, mcp_server, re
 
 def cmd_init(args: argparse.Namespace) -> int:
     hosts = [h.strip().lower() for h in args.hosts.split(",") if h.strip()]
-    res = adapters.init_workspace(args.dir, hosts=hosts, overwrite=args.overwrite)
-    print(f"token-shield initialized in {res['target']} for hosts: {', '.join(res['hosts'])}")
+    res = adapters.init_workspace(args.dir, hosts=hosts, runtime=args.runtime, overwrite=args.overwrite)
+    print(f"token-shield initialized in {res['target']} (runtime={res['runtime']}) for hosts: {', '.join(res['hosts'])}")
     print(f"Created ({len(res['created'])}):")
     for p in res["created"]:
         print(f"  + {p}")
@@ -28,12 +28,13 @@ def cmd_install_global(args: argparse.Namespace) -> int:
     hosts = [h.strip().lower() for h in args.hosts.split(",") if h.strip()]
     res = adapters.install_global(
         hosts=hosts,
+        runtime=args.runtime,
         home_dir=args.home,
         overwrite=args.overwrite,
         dry_run=args.dry_run,
     )
     prefix = "[DRY RUN] " if res["dry_run"] else ""
-    print(f"{prefix}token-shield global install ({res['home']}) for hosts: {', '.join(res['hosts'])}")
+    print(f"{prefix}token-shield global install ({res['home']}, runtime={res['runtime']}) for hosts: {', '.join(res['hosts'])}")
     if res["updated"]:
         print(f"Merged / Updated ({len(res['updated'])}):")
         for p in res["updated"]:
@@ -173,11 +174,13 @@ def main() -> None:
     pi = sub.add_parser("init", help="Generate per-repo configs for claude, gemini, copilot, kiro")
     pi.add_argument("dir", nargs="?", default=".", help="Target repository directory")
     pi.add_argument("--hosts", default="all", help="Comma-separated: all | claude,gemini,copilot,kiro")
+    pi.add_argument("--runtime", choices=list(adapters.ALL_RUNTIMES), default="python", help="MCP server runtime: python | java | go | rust")
     pi.add_argument("--overwrite", action="store_true")
     pi.set_defaults(func=cmd_init)
 
     pg = sub.add_parser("install-global", help="Non-destructively wire token-shield globally across all 4 hosts")
     pg.add_argument("--hosts", default="all", help="Comma-separated: all | claude,gemini,copilot,kiro")
+    pg.add_argument("--runtime", choices=list(adapters.ALL_RUNTIMES), default="python", help="MCP server runtime: python | java | go | rust")
     pg.add_argument("--home", default=None, help="Override home directory (useful for testing)")
     pg.add_argument("--overwrite", action="store_true")
     pg.add_argument("--dry-run", action="store_true", help="Preview changes without writing files")

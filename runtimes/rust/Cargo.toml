@@ -1,0 +1,8 @@
+[package]
+name = "token-shield"
+version = "1.2.0"
+edition = "2021"
+description = "Zero-dependency Rust MCP server and CLI for token-shield."
+license = "MIT"
+
+[dependencies]

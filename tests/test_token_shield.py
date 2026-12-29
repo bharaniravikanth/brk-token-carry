@@ -55,11 +55,26 @@ class TestTokenShield(unittest.TestCase):
     def test_repo_map_python_and_java(self) -> None:
         from token_shield.repo_map import build_repo_map
         (self.tmp_path / "app.py").write_text("class Greeter:\n    def hello(self):\n        return 'hi'\n", encoding="utf-8")
-        (self.tmp_path / "Main.java").write_text("public class Main {\n    public static void main(String[] a) {\n    }\n}\n", encoding="utf-8")
+        (self.tmp_path / "Main.java").write_text("@RestController\npublic class Main {\n    public static void main(String[] a) {\n    }\n}\n", encoding="utf-8")
         m = build_repo_map(self.tmp_path)
         self.assertIn("class Greeter (hello)", m)
+        self.assertIn("@RestController", m)
         self.assertIn("Main", m)
         self.assertNotIn("return 'hi'", m)
+
+    def test_runtime_switching_java_go_rust(self) -> None:
+        from token_shield.adapters import init_workspace, install_global
+        for rt, marker in [("java", "token-shield.jar"), ("go", "runtimes/go/bin/token-shield"), ("rust", "runtimes/rust/bin/token-shield")]:
+            out = self.tmp_path / f"proj_{rt}"
+            res = init_workspace(out, hosts=["claude", "kiro", "copilot"], runtime=rt)
+            self.assertEqual(res["runtime"], rt)
+            claude_mcp = json.loads((out / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["token-shield"]
+            serialized = json.dumps(claude_mcp)
+            self.assertIn(marker, serialized)
+            g = install_global(hosts=["kiro"], runtime=rt, home_dir=self.tmp_path / f"home_{rt}", platform_name="darwin")
+            self.assertEqual(g["runtime"], rt)
+            kiro_mcp = json.loads((self.tmp_path / f"home_{rt}" / ".kiro" / "settings" / "mcp.json").read_text(encoding="utf-8"))
+            self.assertIn(marker, json.dumps(kiro_mcp))
 
     def test_slice_cache_hit(self) -> None:
         from token_shield.slice_cache import read_slice

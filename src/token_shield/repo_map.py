@@ -33,9 +33,10 @@ CODE_EXTS = {
 
 REGEX_PATTERNS: dict[str, re.Pattern[str]] = {
     "js": re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:class|function|interface|type)\s+([A-Za-z_]\w*)|^\s*(?:export\s+)?const\s+([A-Za-z_]\w*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>"),
-    "java": re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?(?:abstract\s+)?(?:class|interface|enum|record)\s+([A-Za-z_]\w*)|^\s*(?:public|private|protected)\s+(?:static\s+)?[A-Za-z0-9_<>,\[\]]+\s+([A-Za-z_]\w*)\s*\([^;]*\)\s*\{"),
+    "java": re.compile(r"^\s*(@(?:RestController|Controller|Service|Repository|Component|Configuration|GetMapping|PostMapping|PutMapping|DeleteMapping|PatchMapping|RequestMapping|SpringBootApplication)(?:\([^)]*\))?)|^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?(?:abstract\s+)?(?:sealed\s+)?(?:class|interface|enum|record)\s+([A-Za-z_]\w*)|^\s*(?:public|private|protected)\s+(?:static\s+)?(?:final\s+)?[A-Za-z0-9_<>,\[\]?\s]+\s+([A-Za-z_]\w*)\s*\([^;]*\)\s*(?:throws\s+[^{]+)?\{?\s*$"),
+    "kt": re.compile(r"^\s*(?:public|private|internal|protected|open|data|sealed|abstract|suspend)?\s*(?:class|interface|object|fun)\s+([A-Za-z_]\w*)"),
     "go": re.compile(r"^(?:func\s+(?:\([^)]+\)\s*)?([A-Za-z_]\w*)\s*\(|type\s+([A-Za-z_]\w*)\s+(?:struct|interface))"),
-    "rs": re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl)\s+([A-Za-z_]\w*)"),
+    "rs": re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl)\s+([A-Za-z_]\w*)"),
     "c": re.compile(r"^(?:class|struct|enum)\s+([A-Za-z_]\w*)|^[A-Za-z_][\w\s\*]+\s+([A-Za-z_]\w*)\s*\([^;]*\)\s*\{"),
 }
 
@@ -59,8 +60,10 @@ def _extract_python(text: str) -> list[str]:
 def _extract_regex(text: str, ext: str) -> list[str]:
     if ext in {".ts", ".tsx", ".js", ".jsx", ".mjs"}:
         pat = REGEX_PATTERNS["js"]
-    elif ext in {".java", ".kt"}:
+    elif ext == ".java":
         pat = REGEX_PATTERNS["java"]
+    elif ext == ".kt":
+        pat = REGEX_PATTERNS["kt"]
     elif ext == ".go":
         pat = REGEX_PATTERNS["go"]
     elif ext == ".rs":

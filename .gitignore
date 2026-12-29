@@ -11,3 +11,7 @@ build/
 .token-shield/
 *.log
 .DS_Store
+runtimes/java/build/
+runtimes/go/bin/
+runtimes/rust/target/
+runtimes/rust/bin/
