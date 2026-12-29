@@ -208,6 +208,19 @@ def cmd_kb(args: argparse.Namespace) -> int:
             q_one = (r["query_text"] or "").replace("\n", " ")[:120]
             print(f"[{r['id']}] {r['ts']} {r['host']}/{r['tool']} ({r['raw_est_tokens']}->{r['sent_est_tokens']} tok) q={q_one}")
         return 0
+    if act == "graph":
+        if args.sync:
+            s = knowledge_store.sync_semantics(root=args.root, scope=args.scope, host=args.host)
+            print(f"Synced semantic graph: {s['nodes']} nodes, {s['edges']} edges, {s['files_mapped']} files, ~{s['schema_tokens_total']} schema tok.")
+        g = knowledge_store.get_semantic_graph(root=args.root, scope=args.scope)
+        print(f"Semantic Graph ({g['project']}): {len(g['nodes'])} nodes, {len(g['edges'])} edges, MCP schemas ≈ {g['schema_tokens_total']} tok/turn")
+        for nt, cnt in sorted(g["node_counts"].items()):
+            print(f"  - {nt:10s}: {cnt}")
+        if g["top_schemas"]:
+            print("Top MCP tool schemas by token cost:")
+            for sc_n in g["top_schemas"][:6]:
+                print(f"  - {sc_n['label']:24s} ~{sc_n['est_tokens']} tok")
+        return 0
     if act == "bootstrap":
         res = knowledge_store.kb_bootstrap(
             args.root,
@@ -388,6 +401,13 @@ def main() -> None:
     kb_l.add_argument("--root", default=".")
     kb_l.add_argument("--host", default="cli")
     kb_l.set_defaults(func=cmd_kb)
+
+    kb_g = ksub.add_parser("graph", help="Sync or inspect the SQLite semantic & schema data-mapping graph")
+    kb_g.add_argument("--scope", choices=["repo", "global", "both"], default="both")
+    kb_g.add_argument("--sync", action="store_true", help="Re-index MCP tool schemas, KB links, and repo symbols")
+    kb_g.add_argument("--root", default=".")
+    kb_g.add_argument("--host", default="cli")
+    kb_g.set_defaults(func=cmd_kb)
 
     ph = sub.add_parser("handoff", help="Create a <= 40-line HANDOFF.md checkpoint")
     ph.add_argument("--out", default="HANDOFF.md")

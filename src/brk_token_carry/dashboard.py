@@ -566,6 +566,35 @@ HTML_TEMPLATE = r"""<!doctype html>
   tr.click-row { cursor: pointer; }
   tr.click-row:hover td { background: rgba(196, 181, 253, 0.08); }
 
+  /* Semantic & Schema Data Map Graph */
+  .sem-wrap { margin-bottom: 16px; }
+  .sem-canvas {
+    position: relative; padding: 14px 16px; border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  .sem-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(195px, 1fr)); gap: 36px;
+    position: relative; z-index: 2; min-width: 820px;
+  }
+  .sem-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+  .sem-col { display: flex; flex-direction: column; gap: 7px; }
+  .snode {
+    text-align: left; width: 100%; background: var(--card-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 7px 10px; color: var(--text); cursor: pointer;
+    transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+  }
+  .snode:hover, .snode.selected { border-color: var(--avail); background: rgba(94, 234, 212, 0.14); }
+  .snode.neighbor { border-color: var(--kb); background: rgba(196, 181, 253, 0.11); }
+  .snode.dim { opacity: 0.25; }
+  .snode-t { display: flex; justify-content: space-between; gap: 6px; align-items: center; font-size: 11.8px; font-weight: 650; word-break: break-word; }
+  .snode-m { font-size: 10.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 2px; }
+  .sem-bars { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; padding: 12px 16px 14px; }
+  .rel-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; margin: 2px 4px 2px 0;
+    border-radius: 999px; font-size: 11px; background: var(--card-2); border: 1px solid var(--border); color: var(--text); cursor: pointer;
+  }
+  .rel-chip:hover { border-color: var(--avail); }
+
   /* Slide-over Detail Inspector Drawer */
   .drawer-backdrop { display: none; position: fixed; inset: 0; background: rgba(6, 8, 13, 0.65); z-index: 90; }
   .drawer-backdrop.open { display: block; }
@@ -677,6 +706,36 @@ HTML_TEMPLATE = r"""<!doctype html>
     </section>
   </div>
 
+  <section class="panel sem-wrap" id="semSection">
+    <div class="panel-hdr">
+      <span><i class="dot" style="background:var(--avail)"></i>Semantic &amp; Schema Data Map · How data is saved &amp; where schema tokens burn</span>
+      <span style="display:flex;align-items:center;gap:8px;">
+        <span id="semSummary">Loading graph...</span>
+        <button id="semSyncBtn" style="padding:4px 10px;font-size:11.5px;">Sync Graph</button>
+      </span>
+    </div>
+    <div class="tok-strip" id="semStrip"></div>
+    <div class="exp-toolbar" style="padding:9px 16px;">
+      <div class="pill-row" id="semTabs">
+        <button class="chip selected" data-layer="all">All Layers</button>
+        <button class="chip" data-layer="schemas">MCP Tool Schemas</button>
+        <button class="chip" data-layer="storage">How Data Is Saved</button>
+        <button class="chip" data-layer="notes">Saved Notes &amp; Topics</button>
+        <button class="chip" data-layer="code">Code Semantics</button>
+      </div>
+      <span id="semHint" style="font-size:11.5px;color:var(--muted);">Click any node to highlight its connections &amp; inspect details</span>
+    </div>
+    <div class="sem-canvas" id="semCanvas">
+      <svg class="sem-svg" id="semSvg"></svg>
+      <div class="sem-grid" id="semGrid"></div>
+    </div>
+    <div class="panel-hdr" style="border-top:1px solid var(--border);font-size:10.5px;">
+      <span>MCP Tool Schema Token Cost (sent per turn — click to inspect schema)</span>
+      <span id="semSchemaTotal"></span>
+    </div>
+    <div class="sem-bars" id="semSchemaBars"></div>
+  </section>
+
   <section class="panel" id="explorerSection">
     <div class="panel-hdr">
       <span><i class="dot" style="background:var(--kb)"></i>SQLite Data &amp; Tokens Saved Explorer · Click any DB, table, bar, or row</span>
@@ -745,6 +804,7 @@ HTML_TEMPLATE = r"""<!doctype html>
 const EMBEDDED_SNAPSHOT = __EMBEDDED_SNAPSHOT__;
 let state = { session: "all", budget: null, allHosts: false, live: true, timer: null };
 let expState = { data: null, scope: "both", table: "entries", kind: "", topic: "", status: "", tool: "", search: "" };
+let semState = { data: null, layer: "all", selectedId: "" };
 
 const fmt = n => Number(n || 0).toLocaleString();
 const fmtBytes = b => b >= 1048576 ? `${(b/1048576).toFixed(1)} MB` : b >= 1024 ? `${(b/1024).toFixed(1)} KB` : `${b || 0} B`;
@@ -1193,14 +1253,208 @@ function render(data) {
   if (data.kb_explorer) { expState.data = data.kb_explorer; renderExplorer(); }
 }
 
+function drawSemEdges() {
+  const wrap = el("semCanvas");
+  const svg = el("semSvg");
+  const d = semState.data;
+  if (!wrap || !svg || !d) return;
+  const wr = wrap.getBoundingClientRect();
+  svg.setAttribute("viewBox", `0 0 ${wrap.scrollWidth} ${wr.height}`);
+  svg.style.width = `${wrap.scrollWidth}px`;
+  const domMap = {};
+  wrap.querySelectorAll(".snode").forEach(n => { domMap[n.dataset.nid] = n; });
+  const sel = semState.selectedId;
+  const relCol = {
+    loads_schema: "#fbbf24", has_schema: "#fbbf24", indexes_schema: "#fbbf24",
+    contains: "#93c5fd", stores: "#6ee7b7", belongs_to: "#c4b5fd", typed_as: "#c4b5fd",
+    tracks_file: "#fca5a5", defines_symbol: "#5eead4", maps_file: "#5eead4",
+    invoked_tool: "#5eead4", logs_tool: "#93c5fd", saved_note: "#6ee7b7"
+  };
+  const paths = [];
+  (d.edges || []).forEach(ed => {
+    const a = domMap[ed.src_id], b = domMap[ed.dst_id];
+    if (!a || !b) return;
+    const active = !sel || ed.src_id === sel || ed.dst_id === sel;
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    const sL = wrap.scrollLeft;
+    const leftToRight = ra.left <= rb.left;
+    const x1 = (leftToRight ? ra.right : ra.left) - wr.left + sL;
+    const y1 = ra.top - wr.top + ra.height / 2;
+    const x2 = (leftToRight ? rb.left : rb.right) - wr.left + sL;
+    const y2 = rb.top - wr.top + rb.height / 2;
+    const dx = Math.max(20, Math.abs(x2 - x1) * 0.48);
+    const c1x = leftToRight ? x1 + dx : x1 - dx;
+    const c2x = leftToRight ? x2 - dx : x2 + dx;
+    const op = sel ? (active ? "0.9" : "0.06") : "0.34";
+    const sw = (sel && active) ? "2.4" : "1.5";
+    const col = relCol[ed.relation] || "#64748b";
+    paths.push(`<path d="M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}" fill="none" stroke="${col}" stroke-opacity="${op}" stroke-width="${sw}"/>`);
+  });
+  svg.innerHTML = paths.join("");
+}
+
+function inspectSemanticNode(nid) {
+  const d = semState.data;
+  if (!d) return;
+  const node = (d.nodes || []).find(n => n.id === nid);
+  if (!node) return;
+  semState.selectedId = nid;
+  applySemHighlight();
+  const inc = (d.edges || []).filter(e => e.dst_id === nid);
+  const out = (d.edges || []).filter(e => e.src_id === nid);
+  const byId = Object.fromEntries((d.nodes || []).map(n => [n.id, n]));
+  const chipList = (list, dir) => list.length ? list.map(e => {
+    const otherId = dir === "in" ? e.src_id : e.dst_id;
+    const on = byId[otherId];
+    return `<button class="rel-chip" data-hop="${esc(otherId)}">${esc(e.relation)} ${dir === 'in' ? '←' : '→'} <b>${esc(on ? on.label : otherId)}</b></button>`;
+  }).join("") : `<span class="kpi-sub">None</span>`;
+  const badges = [
+    `<span class="tag ${node.scope === 'global' ? 'global' : 'repo'}">${esc(node.scope)}</span>`,
+    `<span class="tag kind">${esc(node.node_type)}</span>`,
+    node.est_tokens > 0 ? `<span class="tag ${node.node_type==='schema'?'stale':'fresh'}">~${fmt(node.est_tokens)} tok</span>` : "",
+  ].filter(Boolean).join("");
+  const body = `
+    <div>
+      <div class="dsec-lbl"><span>Semantic Detail</span><button data-copy-key="det" style="padding:3px 8px;font-size:11px;">Copy</button></div>
+      <pre class="code-box">${esc(node.detail || node.label)}</pre>
+    </div>
+    <div class="stat-kv">
+      <div class="stat-box"><div class="stat-k">Node ID</div><div class="stat-v" style="font-size:12px;">${esc(node.id)}</div></div>
+      <div class="stat-box"><div class="stat-k">Est. Token Weight</div><div class="stat-v" style="font-size:13px;color:var(--burnt)">${fmt(node.est_tokens)} tok</div></div>
+    </div>
+    <div><div class="dsec-lbl"><span>Incoming Links (${inc.length})</span></div><div>${chipList(inc, "in")}</div></div>
+    <div><div class="dsec-lbl"><span>Outgoing Links (${out.length})</span></div><div>${chipList(out, "out")}</div></div>`;
+  openDrawer(node.label, badges, body, { det: node.detail || node.label });
+  el("drawerBody").querySelectorAll("[data-hop]").forEach(btn =>
+    btn.addEventListener("click", () => inspectSemanticNode(btn.dataset.hop))
+  );
+}
+
+function applySemHighlight() {
+  const wrap = el("semCanvas");
+  const d = semState.data;
+  if (!wrap || !d) return;
+  const sel = semState.selectedId;
+  const nbrs = new Set();
+  if (sel) {
+    (d.edges || []).forEach(e => {
+      if (e.src_id === sel) nbrs.add(e.dst_id);
+      if (e.dst_id === sel) nbrs.add(e.src_id);
+    });
+  }
+  wrap.querySelectorAll(".snode").forEach(btn => {
+    const id = btn.dataset.nid;
+    btn.classList.toggle("selected", id === sel);
+    btn.classList.toggle("neighbor", Boolean(sel && id !== sel && nbrs.has(id)));
+    btn.classList.toggle("dim", Boolean(sel && id !== sel && !nbrs.has(id)));
+  });
+  requestAnimationFrame(drawSemEdges);
+}
+
+function renderSemantics() {
+  const d = semState.data;
+  if (!d) return;
+  const nc = d.node_counts || {};
+  const fileCount = nc.file || 0;
+  const symCount = nc.symbol || 0;
+  el("semSummary").textContent = `${(d.nodes||[]).length} nodes · ${(d.edges||[]).length} edges`;
+  el("semStrip").innerHTML = `
+    <div class="tok-stat"><div class="tok-stat-k">Tool Schema Burn</div><div class="tok-stat-v" style="color:var(--burnt)">${fmt(d.schema_tokens_total)}</div><div class="tok-stat-s">est. tok/turn across ${nc.schema || 0} MCP schemas</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Repo Files Mapped</div><div class="tok-stat-v" style="color:var(--avail)">${fmt(fileCount)}</div><div class="tok-stat-s">~${fmt(d.file_tokens_total)} full-file tok if read raw</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Code Symbols</div><div class="tok-stat-v" style="color:var(--saved)">${fmt(symCount)}</div><div class="tok-stat-s">indexed in SQLite semantic_nodes</div></div>
+    <div class="tok-stat"><div class="tok-stat-k">Data Links (Edges)</div><div class="tok-stat-v" style="color:var(--kb)">${fmt((d.edges||[]).length)}</div><div class="tok-stat-s">saved relationships in semantic_edges</div></div>`;
+
+  const byT = t => (d.nodes || []).filter(n => n.node_type === t);
+  let cols;
+  if (semState.layer === "schemas") {
+    cols = [
+      ["Hosts", byT("host")],
+      ["MCP Tool Schemas (token cost)", byT("schema").sort((a,b)=>b.est_tokens-a.est_tokens)],
+      ["Tools", byT("tool")],
+      ["Indexed Table", byT("table").filter(n => n.label === "semantic_nodes" || n.label === "query_log")],
+    ];
+  } else if (semState.layer === "storage") {
+    cols = [
+      ["Hosts", byT("host")],
+      ["SQLite Databases", byT("db")],
+      ["SQLite Tables", byT("table")],
+      ["Stored Entities", [...byT("topic").slice(0,5), ...byT("kind")]],
+    ];
+  } else if (semState.layer === "notes") {
+    cols = [
+      ["Hosts & Tables", [...byT("host"), ...byT("table").filter(n=>n.label==="entries")]],
+      ["Saved Notes", byT("entry")],
+      ["Topics & Kinds", [...byT("topic"), ...byT("kind")]],
+      ["Tracked Files", byT("file").slice(0, 10)],
+    ];
+  } else if (semState.layer === "code") {
+    cols = [
+      ["Semantic Table", byT("table").filter(n => n.label === "semantic_nodes")],
+      ["Repo Files (by raw tok)", byT("file").filter(n => n.est_tokens > 0).sort((a,b)=>b.est_tokens-a.est_tokens).slice(0, 10)],
+      ["Symbols (sample)", byT("symbol").slice(0, 12)],
+      ["Tracked by Notes", byT("entry").slice(0, 8)],
+    ];
+  } else {
+    cols = [
+      ["1 · Hosts & DBs", [...byT("host"), ...byT("db")]],
+      ["2 · Schemas & Tables", [...byT("schema").slice(0, 6), ...byT("table").slice(0, 5)]],
+      ["3 · Tools & Topics", [...byT("tool").slice(0, 6), ...byT("topic").slice(0, 5)]],
+      ["4 · Saved Data & Files", [...byT("entry").slice(0, 6), ...byT("file").filter(n=>n.est_tokens>0).sort((a,b)=>b.est_tokens-a.est_tokens).slice(0, 5)]],
+    ];
+  }
+
+  const colColor = { host: "var(--avail)", db: "#93c5fd", table: "var(--kb)", schema: "var(--burnt)", tool: "var(--avail)", topic: "var(--kb)", kind: "#fde68a", entry: "var(--saved)", file: "#fca5a5", symbol: "var(--avail)" };
+  el("semGrid").innerHTML = cols.map(([title, list]) => `
+    <div class="sem-col">
+      <div class="exp-col-lbl">${esc(title)} (${list.length})</div>
+      ${list.map(n => `<button class="snode" data-nid="${esc(n.id)}">
+        <div class="snode-t"><span><i class="dot" style="background:${colColor[n.node_type]||'var(--muted)'}"></i>${esc(n.label)}</span>${n.est_tokens > 0 ? `<span class="mono" style="font-size:10.5px;color:${n.node_type==='schema'?'var(--burnt)':'var(--saved)'}">~${fmt(n.est_tokens)}</span>` : ''}</div>
+        <div class="snode-m">${esc(n.node_type)} · ${esc(n.scope)}</div>
+      </button>`).join("") || `<div class="kpi-sub">None</div>`}
+    </div>`).join("");
+  el("semGrid").querySelectorAll(".snode").forEach(btn =>
+    btn.addEventListener("click", () => inspectSemanticNode(btn.dataset.nid))
+  );
+
+  // Schema token burn bar chart
+  const schemas = d.top_schemas || [];
+  el("semSchemaTotal").textContent = `Total ≈ ${fmt(d.schema_tokens_total)} tok/turn`;
+  const sMax = Math.max(1, ...schemas.map(s => Number(s.est_tokens || 0)));
+  el("semSchemaBars").innerHTML = schemas.map(sc => `
+    <button class="hbar-btn" data-snid="${esc(sc.id)}">
+      <div class="hbar-top"><span class="mono">${esc(sc.label.replace(' schema',''))}</span><span class="mono" style="color:var(--burnt);">~${fmt(sc.est_tokens)} tok</span></div>
+      <div class="bar-track" style="margin-top:0;height:6px;"><div style="width:${Math.max(4, (sc.est_tokens/sMax)*100)}%;background:var(--burnt);height:100%;border-radius:999px;"></div></div>
+    </button>`).join("") || `<div class="kpi-sub">Click Sync Graph to measure MCP tool schemas.</div>`;
+  el("semSchemaBars").querySelectorAll("[data-snid]").forEach(btn =>
+    btn.addEventListener("click", () => inspectSemanticNode(btn.dataset.snid))
+  );
+  applySemHighlight();
+}
+
+async function loadSemantics(syncFirst = false) {
+  if (EMBEDDED_SNAPSHOT && EMBEDDED_SNAPSHOT.semantic_graph) {
+    semState.data = EMBEDDED_SNAPSHOT.semantic_graph;
+    renderSemantics();
+    return;
+  }
+  const url = syncFirst ? "/api/kb/graph/sync" : "/api/kb/graph";
+  const opts = syncFirst ? { method: "POST" } : {};
+  try {
+    const resp = await fetch(url, opts);
+    semState.data = await resp.json();
+    renderSemantics();
+  } catch {}
+}
+
 async function loadData() {
-  if (EMBEDDED_SNAPSHOT) { render(EMBEDDED_SNAPSHOT); return; }
+  if (EMBEDDED_SNAPSHOT) { render(EMBEDDED_SNAPSHOT); loadSemantics(); return; }
   const q = new URLSearchParams({ session: state.session });
   if (state.budget) q.set("budget", state.budget);
   if (state.allHosts) q.set("all_hosts", "1");
   const resp = await fetch(`/api/dashboard?${q}`);
   const data = await resp.json();
   render(data);
+  loadSemantics();
 }
 
 el("sessionSelect").addEventListener("change", e => { state.session = e.target.value; loadData(); });
@@ -1238,10 +1492,17 @@ el("expClearBtn").addEventListener("click", () => {
   el("expSearch").value = "";
   renderExplorer();
 });
-el("drawerCloseBtn").addEventListener("click", closeDrawer);
-el("drawerBackdrop").addEventListener("click", closeDrawer);
-window.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
-window.addEventListener("resize", drawExpWires);
+el("drawerCloseBtn").addEventListener("click", () => { semState.selectedId = ""; applySemHighlight(); closeDrawer(); });
+el("drawerBackdrop").addEventListener("click", () => { semState.selectedId = ""; applySemHighlight(); closeDrawer(); });
+el("semSyncBtn").addEventListener("click", () => loadSemantics(true));
+el("semTabs").querySelectorAll(".chip").forEach(btn => btn.addEventListener("click", () => {
+  semState.layer = btn.dataset.layer;
+  semState.selectedId = "";
+  el("semTabs").querySelectorAll(".chip").forEach(c => c.classList.toggle("selected", c === btn));
+  renderSemantics();
+}));
+window.addEventListener("keydown", e => { if (e.key === "Escape") { semState.selectedId = ""; applySemHighlight(); closeDrawer(); } });
+window.addEventListener("resize", () => { drawExpWires(); drawSemEdges(); });
 
 if (EMBEDDED_SNAPSHOT) {
   el("liveBtn").style.display = "none";
@@ -1271,6 +1532,8 @@ def export_html(
     include_all_hosts: bool = False,
 ) -> Path:
     snap = build_snapshot(root=root, session_id=session_id, budget_override=budget, include_all_hosts=include_all_hosts)
+    knowledge_store.sync_semantics(root=root, scope="both")
+    snap["semantic_graph"] = knowledge_store.get_semantic_graph(root=root, scope="both")
     dest = Path(out_path).expanduser().resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(render_html(embedded_snapshot=snap), encoding="utf-8")
@@ -1287,6 +1550,7 @@ def serve(
     if budget:
         save_budget(budget)
     repo_root = Path(root).expanduser().resolve()
+    knowledge_store.sync_semantics(root=repo_root, scope="both")
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: object) -> None:
@@ -1329,6 +1593,10 @@ def serve(
                 exp = _filter_explorer(exp, _allowed_hosts(active_h, all_h))
                 self._send(200, json.dumps(exp).encode("utf-8"), "application/json; charset=utf-8")
                 return
+            if parsed.path == "/api/kb/graph":
+                g = knowledge_store.get_semantic_graph(root=repo_root, scope="both")
+                self._send(200, json.dumps(g).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if parsed.path == "/api/kb/status":
                 qs = parse_qs(parsed.query)
                 sid = (qs.get("session") or [""])[0] or None
@@ -1339,6 +1607,11 @@ def serve(
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/api/kb/graph/sync":
+                knowledge_store.sync_semantics(root=repo_root, scope="both")
+                g = knowledge_store.get_semantic_graph(root=repo_root, scope="both")
+                self._send(200, json.dumps(g).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if parsed.path == "/api/kb/confirm":
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length) if length > 0 else b"{}"

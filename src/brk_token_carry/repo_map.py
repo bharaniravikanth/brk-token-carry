@@ -107,6 +107,38 @@ def _extract_regex(text: str, ext: str) -> list[str]:
     return out
 
 
+def scan_repo_symbols(
+    root: str | Path,
+    max_files: int = 60,
+    max_symbols_per_file: int = 12,
+) -> list[dict]:
+    """Return structured file->symbols data without emitting telemetry (for semantic graph persistence)."""
+    base = Path(root).expanduser().resolve()
+    out: list[dict] = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(d for d in dirnames if d not in DEFAULT_IGNORES and not d.startswith("."))
+        for fname in sorted(filenames):
+            p = Path(dirpath) / fname
+            ext = p.suffix.lower()
+            if ext not in CODE_EXTS:
+                continue
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            syms = _extract_python(text) if ext == ".py" else _extract_regex(text, ext)
+            out.append({
+                "path": str(p.relative_to(base)),
+                "lines": text.count("\n") + 1,
+                "est_tokens": telemetry.estimate_tokens(text),
+                "symbols": syms[:max_symbols_per_file],
+                "total_symbols": len(syms),
+            })
+            if len(out) >= max_files:
+                return out
+    return out
+
+
 def build_repo_map(root: str | Path, max_files: int = 80, max_symbols_per_file: int = 20, host: str | None = None) -> str:
     """Return a compact file->symbols map, logging estimated tokens saved vs reading full files."""
     base = Path(root).expanduser().resolve()

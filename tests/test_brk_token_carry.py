@@ -439,6 +439,35 @@ class TestBrkTokenCarry(unittest.TestCase):
             snap_sess = dashboard.build_snapshot(root=self.tmp_path, session_id="copilot-pick")
             self.assertEqual((snap_sess["budget"], snap_sess["budget_source"]), (128_000, "copilot"))
 
+    def test_semantic_graph_schemas_files_and_clean(self) -> None:
+        from brk_token_carry import knowledge_store
+        src = self.tmp_path / "orders.py"
+        src.write_text("class OrderService:\n    def list_orders(self):\n        return []\n", encoding="utf-8")
+        knowledge_store.kb_save("orders-api", "OrderService lists orders.", topic="orders", kind="arch", source_files=[str(src)], tokens_burnt=5000, root=self.tmp_path, scope="repo", host="gemini")
+        knowledge_store.log_exchange("kb_save", '{"key":"orders-api"}', "SAVED", root=self.tmp_path, scope="repo", host="gemini")
+
+        sync = knowledge_store.sync_semantics(root=self.tmp_path, scope="repo", host="gemini")
+        self.assertGreater(sync["nodes"], 15)
+        self.assertGreater(sync["edges"], 20)
+        self.assertGreater(sync["schema_tokens_total"], 400)
+        self.assertEqual(sync["files_mapped"], 1)
+
+        g = knowledge_store.get_semantic_graph(root=self.tmp_path, scope="repo")
+        types = g["node_counts"]
+        self.assertIn("schema", types)
+        self.assertIn("file", types)
+        self.assertIn("symbol", types)
+        self.assertIn("entry", types)
+        self.assertIn("topic", types)
+        self.assertTrue(any(e["relation"] == "loads_schema" for e in g["edges"]))
+        self.assertTrue(any(e["relation"] == "defines_symbol" for e in g["edges"]))
+
+        # Cleaning repo DB wipes semantic_nodes & semantic_edges too
+        knowledge_store.kb_confirm(False, scope="repo", root=self.tmp_path, session_id="clean-sem", host="gemini")
+        g_after = knowledge_store.get_semantic_graph(root=self.tmp_path, scope="repo")
+        self.assertEqual(len(g_after["nodes"]), 0)
+        self.assertEqual(len(g_after["edges"]), 0)
+
     def test_db_explorer_snapshot_and_html_embed(self) -> None:
         from brk_token_carry import dashboard, knowledge_store
         src = self.tmp_path / "svc.py"

@@ -31,7 +31,7 @@ DB_REL_PATH = Path(".brk-token-carry") / "kb.db"
 LEGACY_JSON_REL_PATH = Path(".brk-token-carry") / "kb.json"
 VALID_KINDS = ("fact", "arch", "gotcha", "command")
 VALID_SCOPES = ("repo", "global", "both")
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _SECRET_RE = re.compile(
     r"(?i)(?:sk-[a-zA-Z0-9_-]{16,}|sk-ant-[a-zA-Z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|"
     r"ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,}|xox[baprs]-[a-zA-Z0-9-]{16,}|"
@@ -127,6 +127,26 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             raw_est_tokens INTEGER NOT NULL DEFAULT 0,
             sent_est_tokens INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS semantic_nodes (
+            id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL DEFAULT 'repo',
+            node_type TEXT NOT NULL,
+            label TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '',
+            est_tokens INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS semantic_edges (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope TEXT NOT NULL DEFAULT 'repo',
+            src_id TEXT NOT NULL,
+            dst_id TEXT NOT NULL,
+            relation TEXT NOT NULL,
+            weight INTEGER NOT NULL DEFAULT 1,
+            UNIQUE(scope, src_id, dst_id, relation)
+        );
+        CREATE INDEX IF NOT EXISTS idx_sem_edges_src ON semantic_edges(src_id);
+        CREATE INDEX IF NOT EXISTS idx_sem_edges_dst ON semantic_edges(dst_id);
         """
     )
     if not _has_fts5(conn):
@@ -415,9 +435,12 @@ def kb_clean(
         try:
             cnt = int(conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0])
             qcnt = int(conn.execute("SELECT COUNT(*) FROM query_log").fetchone()[0])
-            deleted += cnt + qcnt
+            scnt = int(conn.execute("SELECT COUNT(*) FROM semantic_nodes").fetchone()[0])
+            deleted += cnt + qcnt + scnt
             conn.execute("DELETE FROM entries")
             conn.execute("DELETE FROM query_log")
+            conn.execute("DELETE FROM semantic_nodes")
+            conn.execute("DELETE FROM semantic_edges")
             _set_meta(conn, "total_origin_tokens_invested", "0")
             _set_meta(conn, "total_carry_forward_tokens_saved", "0")
             _set_meta(conn, "migrated_from_json", "1")
@@ -489,8 +512,246 @@ def get_query_log(root: str | Path = ".", scope: str = "repo", limit: int = 25) 
         conn.close()
 
 
+def _upsert_sem_node(
+    conn: sqlite3.Connection,
+    nid: str,
+    scope: str,
+    node_type: str,
+    label: str,
+    detail: str = "",
+    est_tokens: int = 0,
+    now: str = "",
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO semantic_nodes(id, scope, node_type, label, detail, est_tokens, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            scope=excluded.scope, node_type=excluded.node_type, label=excluded.label,
+            detail=excluded.detail, est_tokens=excluded.est_tokens, updated_at=excluded.updated_at
+        """,
+        (nid, scope, node_type, label[:120], _redact(detail, max_chars=2400), max(0, int(est_tokens)), now or _now_iso()),
+    )
+
+
+def _upsert_sem_edge(
+    conn: sqlite3.Connection,
+    scope: str,
+    src_id: str,
+    dst_id: str,
+    relation: str,
+    weight: int = 1,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO semantic_edges(scope, src_id, dst_id, relation, weight)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(scope, src_id, dst_id, relation) DO UPDATE SET weight=excluded.weight
+        """,
+        (scope, src_id, dst_id, relation, max(1, int(weight))),
+    )
+
+
+def sync_semantics(
+    root: str | Path = ".",
+    scope: str = "both",
+    host: str | None = None,
+    include_repo_map: bool = True,
+    tool_schemas: list[dict] | None = None,
+) -> dict:
+    """Persist semantic/schema data-mapping graph (DBs, tables, MCP schemas, notes, files, symbols) into SQLite."""
+    from . import repo_map as rm_mod
+
+    base = Path(root).expanduser().resolve()
+    now = _now_iso()
+    norm = scope if scope in VALID_SCOPES else "both"
+    target_scopes = ("repo", "global") if norm == "both" else (norm,)
+    if tool_schemas is None:
+        try:
+            from . import mcp_server as mcp_mod
+            tool_schemas = list(mcp_mod.TOOLS)
+        except Exception:
+            tool_schemas = []
+
+    repo_files = rm_mod.scan_repo_symbols(base, max_files=60, max_symbols_per_file=12) if include_repo_map else []
+    total_nodes = 0
+    total_edges = 0
+    schema_tok_total = 0
+
+    for sc in target_scopes:
+        dp = _db_path(base, sc)
+        if sc == "global" and not dp.exists():
+            continue
+        conn, _ = _open_store(base, sc)
+        try:
+            conn.execute("DELETE FROM semantic_nodes WHERE scope=?", (sc,))
+            conn.execute("DELETE FROM semantic_edges WHERE scope=?", (sc,))
+
+            db_id = f"db:{sc}"
+            db_label = "global_kb.db" if sc == "global" else "kb.db"
+            db_size = dp.stat().st_size if dp.exists() else 0
+            _upsert_sem_node(conn, db_id, sc, "db", db_label, f"{dp} ({db_size} bytes, schema v{SCHEMA_VERSION})", 0, now)
+
+            for tbl in ("entries", "query_log", "session_confirmations", "meta", "semantic_nodes", "semantic_edges"):
+                cnt = int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+                tid = f"table:{sc}:{tbl}"
+                _upsert_sem_node(conn, tid, sc, "table", tbl, f"SQLite table inside {db_label} ({cnt} rows)", 0, now)
+                _upsert_sem_edge(conn, sc, db_id, tid, "contains", max(1, cnt))
+
+            # Saved entries -> topics, kinds, hosts, tracked source files
+            for row in conn.execute("SELECT * FROM entries").fetchall():
+                e = _row_to_entry(row)
+                eid = f"entry:{sc}:{e['key']}"
+                stored_tok = telemetry.estimate_tokens(f"{e['key']}: {e['summary']}")
+                _upsert_sem_node(
+                    conn, eid, sc, "entry", e["key"],
+                    f"{e['summary']}\n(origin={e['tokens_burnt_origin']} tok, stored={stored_tok} tok, hits={e['hits']})",
+                    int(e["tokens_burnt_origin"] or stored_tok), now,
+                )
+                _upsert_sem_edge(conn, sc, f"table:{sc}:entries", eid, "stores", 1)
+
+                top_id = f"topic:{sc}:{e['topic']}"
+                _upsert_sem_node(conn, top_id, sc, "topic", e["topic"], f"Knowledge topic in {db_label}", 0, now)
+                _upsert_sem_edge(conn, sc, eid, top_id, "belongs_to", max(1, int(e["tokens_burnt_origin"] or 1)))
+
+                kind_id = f"kind:{sc}:{e['kind']}"
+                _upsert_sem_node(conn, kind_id, sc, "kind", e["kind"], f"Entry kind in {db_label}", 0, now)
+                _upsert_sem_edge(conn, sc, eid, kind_id, "typed_as", 1)
+
+                h_tag = (e.get("updated_by_host") or e.get("created_by_host") or host or "cli").lower()
+                hid = f"host:{sc}:{h_tag}"
+                _upsert_sem_node(conn, hid, sc, "host", h_tag, f"Host writing to {db_label}", 0, now)
+                _upsert_sem_edge(conn, sc, hid, eid, "saved_note", 1)
+
+                for sf in (e.get("source_files") or []):
+                    fid = f"file:{sc}:{sf}"
+                    _upsert_sem_node(conn, fid, sc, "file", sf, f"SHA-256 tracked source file for {e['key']}", 0, now)
+                    _upsert_sem_edge(conn, sc, eid, fid, "tracks_file", 1)
+
+            # Query log -> host, tool, token weight
+            q_agg: dict[tuple[str, str], list[int]] = {}
+            for qr in conn.execute("SELECT host, tool, raw_est_tokens, sent_est_tokens FROM query_log").fetchall():
+                h_tag = str(qr["host"] or "cli").lower()
+                t_name = str(qr["tool"] or "unknown")
+                agg = q_agg.setdefault((h_tag, t_name), [0, 0])
+                agg[0] += 1
+                agg[1] += int(qr["raw_est_tokens"] or 0) + int(qr["sent_est_tokens"] or 0)
+            for (h_tag, t_name), (cnt, tok_sum) in q_agg.items():
+                hid = f"host:{sc}:{h_tag}"
+                tid = f"tool:{sc}:{t_name}"
+                _upsert_sem_node(conn, hid, sc, "host", h_tag, f"Host calling MCP/CLI tools", 0, now)
+                _upsert_sem_node(conn, tid, sc, "tool", t_name, f"Logged {cnt}× ({tok_sum} tok total Q+R)", tok_sum, now)
+                _upsert_sem_edge(conn, sc, hid, tid, "invoked_tool", cnt)
+                _upsert_sem_edge(conn, sc, f"table:{sc}:query_log", tid, "logs_tool", cnt)
+
+            # Repo scope persists MCP tool schemas (where per-turn tokens burn!) + repo file->symbol map
+            if sc == "repo":
+                active_host = (host or os.environ.get("BRK_TOKEN_CARRY_HOST", "gemini")).strip().lower()
+                if os.environ.get("ANTIGRAVITY_AGENT"):
+                    active_host = "gemini"
+                hid = f"host:{sc}:{active_host}"
+                _upsert_sem_node(conn, hid, sc, "host", active_host, "Active AI host loading MCP tool schemas", 0, now)
+
+                schema_tok_total = 0
+                for td in tool_schemas:
+                    tname = str(td.get("name") or "")
+                    if not tname:
+                        continue
+                    raw_schema = json.dumps(td, ensure_ascii=False)
+                    s_tok = telemetry.estimate_tokens(raw_schema)
+                    schema_tok_total += s_tok
+                    props = (td.get("inputSchema") or {}).get("properties") or {}
+                    req = (td.get("inputSchema") or {}).get("required") or []
+                    sig = f"{td.get('description', '')}\n\nParameters ({len(props)}, required={req}):\n" + "\n".join(
+                        f"  - {pk}: {pv.get('type', 'any')}{' *' if pk in req else ''}" for pk, pv in props.items()
+                    )
+                    sid = f"schema:{sc}:{tname}"
+                    tid = f"tool:{sc}:{tname}"
+                    _upsert_sem_node(conn, sid, sc, "schema", f"{tname} schema", sig, s_tok, now)
+                    _upsert_sem_node(conn, tid, sc, "tool", tname, f"MCP tool (schema costs ~{s_tok} tok)", s_tok, now)
+                    _upsert_sem_edge(conn, sc, hid, sid, "loads_schema", s_tok)
+                    _upsert_sem_edge(conn, sc, tid, sid, "has_schema", s_tok)
+                    _upsert_sem_edge(conn, sc, f"table:{sc}:semantic_nodes", sid, "indexes_schema", 1)
+
+                for fobj in repo_files:
+                    fp = fobj["path"]
+                    fid = f"file:{sc}:{fp}"
+                    sym_text = ", ".join(fobj["symbols"]) if fobj["symbols"] else "(no top-level symbols)"
+                    detail = f"{fp} ({fobj['lines']} lines, ~{fobj['est_tokens']:,} full-file tok, {fobj['total_symbols']} symbols)\nSymbols: {sym_text}"
+                    _upsert_sem_node(conn, fid, sc, "file", fp, detail, int(fobj["est_tokens"]), now)
+                    _upsert_sem_edge(conn, sc, f"table:{sc}:semantic_nodes", fid, "maps_file", 1)
+                    for sym in fobj["symbols"][:6]:
+                        sym_clean = sym.strip()
+                        sym_id = f"symbol:{sc}:{fp}:{sym_clean}"
+                        _upsert_sem_node(conn, sym_id, sc, "symbol", sym_clean, f"Defined in {fp}", 0, now)
+                        _upsert_sem_edge(conn, sc, fid, sym_id, "defines_symbol", 1)
+
+            _set_meta(conn, "semantics_synced_at", now)
+            _set_meta(conn, "schema_version", str(SCHEMA_VERSION))
+            conn.commit()
+            total_nodes += int(conn.execute("SELECT COUNT(*) FROM semantic_nodes").fetchone()[0])
+            total_edges += int(conn.execute("SELECT COUNT(*) FROM semantic_edges").fetchone()[0])
+        finally:
+            conn.close()
+
+    return {
+        "nodes": total_nodes,
+        "edges": total_edges,
+        "schema_tokens_total": schema_tok_total,
+        "files_mapped": len(repo_files),
+        "synced_at": now,
+    }
+
+
+def get_semantic_graph(root: str | Path = ".", scope: str = "both") -> dict:
+    """Return persisted semantic/schema nodes, edges, and top schema token-burners from SQLite."""
+    base = Path(root).expanduser().resolve()
+    norm = scope if scope in VALID_SCOPES else "both"
+    scopes = ("repo", "global") if norm == "both" else (norm,)
+    nodes: list[dict] = []
+    edges: list[dict] = []
+    by_type: dict[str, int] = {}
+    by_rel: dict[str, int] = {}
+    synced_at = ""
+
+    for sc in scopes:
+        dp = _db_path(base, sc)
+        if not dp.exists():
+            continue
+        conn, _ = _open_store(base, sc)
+        try:
+            st = _get_meta(conn, "semantics_synced_at", "")
+            if st > synced_at:
+                synced_at = st
+            for r in conn.execute("SELECT * FROM semantic_nodes ORDER BY est_tokens DESC, label ASC").fetchall():
+                nd = dict(r)
+                nodes.append(nd)
+                by_type[nd["node_type"]] = by_type.get(nd["node_type"], 0) + 1
+            for r in conn.execute("SELECT scope, src_id, dst_id, relation, weight FROM semantic_edges").fetchall():
+                ed = dict(r)
+                edges.append(ed)
+                by_rel[ed["relation"]] = by_rel.get(ed["relation"], 0) + 1
+        finally:
+            conn.close()
+
+    schemas = sorted([n for n in nodes if n["node_type"] == "schema"], key=lambda n: -int(n["est_tokens"]))
+    schema_tokens_total = sum(int(n["est_tokens"]) for n in schemas)
+    file_tokens_total = sum(int(n["est_tokens"]) for n in nodes if n["node_type"] == "file")
+    return {
+        "project": base.name,
+        "synced_at": synced_at,
+        "schema_tokens_total": schema_tokens_total,
+        "file_tokens_total": file_tokens_total,
+        "node_counts": by_type,
+        "edge_counts": by_rel,
+        "top_schemas": schemas,
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+
 def get_db_explorer(root: str | Path = ".", scope: str = "both", log_limit: int = 100) -> dict:
-    """Read-only snapshot of everything persisted in SQLite (`kb.db` and `global_kb.db`) for the Comfy UI explorer."""
+    """Read-only snapshot of everything persisted in SQLite (`kb.db` and `global_kb.db`) for the Token Board explorer."""
     base = Path(root).expanduser().resolve()
     norm = scope if scope in VALID_SCOPES else "both"
     scopes = ("repo", "global") if norm == "both" else (norm,)

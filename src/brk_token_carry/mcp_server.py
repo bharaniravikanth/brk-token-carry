@@ -151,7 +151,7 @@ TOOLS = [
     },
     {
         "name": "session_metrics",
-        "description": "Return per-session Tokens Available, Tokens Burnt (sent), and Tokens Saved (plus KB health). Pair with `brk-token-carry ui` for the Comfy-style visual board.",
+        "description": "Return per-session Tokens Available, Tokens Used (sent), and Tokens Saved (plus KB health). Pair with `brk-token-carry ui` for the local Token Board.",
         "inputSchema": {
             "type": "object",
             "properties": {
